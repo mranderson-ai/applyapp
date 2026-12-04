@@ -1,4 +1,11 @@
-from applyapp.google.sheets import all_jobs_from_grid, blank_row, job_field_writes, jobs_from_grid
+from applyapp.google.sheets import (
+    all_jobs_from_grid,
+    applied_column_requests,
+    blank_row,
+    cell_is_applied,
+    job_field_writes,
+    jobs_from_grid,
+)
 from applyapp.models import JobRow
 
 HEADERS = [
@@ -134,3 +141,22 @@ def test_writes_company_role_and_error():
     assert writes["H2"] == "ready_for_review"
     assert writes["I2"] == ""
     assert writes["F2"].endswith("/abc")
+
+
+def test_applied_column_is_read_and_written():
+    headers = HEADERS + ["Applied"]
+    rows = [
+        headers,
+        ["https://jobs.example.com/a", "Northwind", "Partner", "", "", "", "", "ready_for_review", "", "Yes"],
+        ["https://jobs.example.com/b", "Contoso", "SE", "", "", "", "", "ready_for_review", "", "No"],
+        ["https://jobs.example.com/c", "Fabrikam", "Writer", "", "", "", "", "pending", "", "TBD"],
+    ]
+    jobs = all_jobs_from_grid(rows)
+    assert [cell_is_applied(job.applied) for job in jobs] == [True, False, False]
+    assert jobs[0].applied_col == 9
+    writes = dict(job_field_writes(jobs[1], {"applied": "Yes", "status": ""}))
+    assert writes["J3"] == "Yes"
+    assert writes["H3"] == ""
+    requests = applied_column_requests(4, 9)
+    assert requests[0]["insertDimension"]["range"]["startIndex"] == 9
+    assert requests[1]["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]["stringValue"] == "Applied"

@@ -33,7 +33,12 @@ STATUS_HEADERS = ("status",)
 ERROR_HEADERS = ("error",)
 OUTPUT_HEADERS = ("output_folder_url", "output", "folder")
 PROCESSED_HEADERS = ("processed_at", "processed")
+APPLIED_HEADER = "Applied"
+APPLIED_HEADERS = ("applied",)
+APPLIED_MARK = "Yes"
+APPLIED_NOTE = "Yes after you submit this application yourself. ApplyApp does not submit it."
 PENDING_STATUSES = {"", "pending", "processing"}  # processing = reclaim after a crash
+_APPLIED_YES = {"yes", "y", "true", "applied"}
 
 
 def _sheet_id(settings: Settings) -> str:
@@ -61,6 +66,11 @@ def _col_index(headers: list[str], names: tuple[str, ...]) -> int | None:
 def header_index(headers: list[str], names: tuple[str, ...]) -> int | None:
     """0-based column for the first matching header, or None."""
     return _col_index(headers, names)
+
+
+def cell_is_applied(value: str) -> bool:
+    """True when the Applied cell means the person already submitted this job."""
+    return _norm(value) in _APPLIED_YES
 
 
 def _a1(col_index: int, row: int) -> str:
@@ -123,6 +133,7 @@ def append_sheet_row(
         "Error",
         "Output",
         "Processed",
+        "Applied",
     ]
     values = blank_row(headers, job_url=job_url, company=company, role=role, posting_text=posting_text)
     service = sheets_service(settings)
@@ -181,6 +192,7 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
     error_col = _col_index(headers, ERROR_HEADERS)
     output_col = _col_index(headers, OUTPUT_HEADERS)
     processed_col = _col_index(headers, PROCESSED_HEADERS)
+    applied_col = _col_index(headers, APPLIED_HEADERS)
 
     jobs: list[JobRow] = []
     for index, row in enumerate(rows[1:], start=2):
@@ -217,6 +229,7 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
                 error=cell(error_col),
                 resume_doc_url=cell(resume_col),
                 cover_letter_doc_url=cell(cover_col),
+                applied=cell(applied_col),
                 resume_col=resume_col,
                 cover_col=cover_col,
                 status_col=status_col,
@@ -225,6 +238,7 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
                 processed_col=processed_col,
                 company_col=company_col,
                 role_col=role_col,
+                applied_col=applied_col,
             )
         )
     return jobs
@@ -259,6 +273,7 @@ def field_columns(job: JobRow) -> dict[str, int | None]:
         "cover_letter_doc_url": job.cover_col,
         "company": job.company_col,
         "role": job.role_col,
+        "applied": job.applied_col,
     }
 
 
@@ -378,6 +393,89 @@ def ensure_posting_text_column(settings: Settings) -> None:
             ]
         },
     ).execute()
+
+
+def applied_column_requests(sheet_id: int, insert_at: int) -> list[dict]:
+    """Batch request that appends an Applied header. `insert_at` is 0-based."""
+    return [
+        {
+            "insertDimension": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "dimension": "COLUMNS",
+                    "startIndex": insert_at,
+                    "endIndex": insert_at + 1,
+                },
+                "inheritFromBefore": insert_at > 0,
+            }
+        },
+        {
+            "updateCells": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 0,
+                    "endRowIndex": 1,
+                    "startColumnIndex": insert_at,
+                    "endColumnIndex": insert_at + 1,
+                },
+                "rows": [
+                    {
+                        "values": [
+                            {
+                                "userEnteredValue": {"stringValue": APPLIED_HEADER},
+                                "note": APPLIED_NOTE,
+                            }
+                        ]
+                    }
+                ],
+                "fields": "userEnteredValue,note",
+            }
+        },
+        {
+            "updateDimensionProperties": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "dimension": "COLUMNS",
+                    "startIndex": insert_at,
+                    "endIndex": insert_at + 1,
+                },
+                "properties": {"pixelSize": 120},
+                "fields": "pixelSize",
+            }
+        },
+    ]
+
+
+def ensure_applied_column(settings: Settings) -> int:
+    """0-based Applied column. Adds the header when the Sheet does not have one."""
+    service = sheets_service(settings)
+    spreadsheet_id = _sheet_id(settings)
+    meta = service.spreadsheets().get(
+        spreadsheetId=spreadsheet_id,
+        fields="sheets.properties",
+    ).execute()
+    sheets = meta.get("sheets") or []
+    if not sheets:
+        raise RuntimeError("The queue has no Applied column.")
+    props = sheets[0]["properties"]
+    gid = props["sheetId"]
+    title = props["title"].replace("'", "''")
+    result = (
+        service.spreadsheets()
+        .values()
+        .get(spreadsheetId=spreadsheet_id, range=f"'{title}'!1:1")
+        .execute()
+    )
+    headers = (result.get("values") or [[]])[0]
+    existing = _col_index(headers, APPLIED_HEADERS)
+    if existing is not None:
+        return existing
+    insert_at = len(headers)
+    service.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": applied_column_requests(gid, insert_at)},
+    ).execute()
+    return insert_at
 
 
 def now_iso() -> str:

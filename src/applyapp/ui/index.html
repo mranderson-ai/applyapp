@@ -21,17 +21,29 @@
   </header>
   <div class="shell">
     <aside class="rail">
+      <nav class="menu" aria-label="Features">
+        <button type="button" class="menu-item is-selected" id="menu-queue" aria-current="page">
+          <span>Queue</span>
+          <span class="menu-count" id="count-queue">0</span>
+        </button>
+        <button type="button" class="menu-item" id="menu-completed">
+          <span>Completed</span>
+          <span class="menu-count" id="count-completed">0</span>
+        </button>
+      </nav>
       <form id="add-form">
         <h2>Add a posting</h2>
         <label>Job URL
           <input name="job_url" type="url" required placeholder="https://">
         </label>
-        <label>Company
-          <input name="company" autocomplete="organization">
-        </label>
-        <label>Role
-          <input name="role">
-        </label>
+        <div class="pair">
+          <label>Company
+            <input name="company" autocomplete="organization">
+          </label>
+          <label>Role
+            <input name="role">
+          </label>
+        </div>
         <details>
           <summary>Paste the description</summary>
           <label>Posting text
@@ -49,7 +61,7 @@
         <p id="run-error" class="form-error" role="alert"></p>
       </form>
       <div id="missing"></div>
-      <nav aria-label="Job queue">
+      <nav id="job-nav" aria-label="Job queue">
         <div id="counts"></div>
         <div id="queue"></div>
       </nav>
