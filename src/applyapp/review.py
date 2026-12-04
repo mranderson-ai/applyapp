@@ -16,7 +16,8 @@ from applyapp.config import Settings
 from applyapp.coverage import keyword_coverage
 from applyapp.models import JobRow
 from applyapp.posting import validate_public_url
-from applyapp.queue import fetch_all_jobs, job_by_row, jobs_path
+from applyapp.google.sheets import cell_is_applied
+from applyapp.queue import fetch_all_jobs, job_by_row, jobs_path, row_section
 from applyapp.runs import load_record
 
 VIEWABLE = {"ready_for_review", "error"}
@@ -171,6 +172,8 @@ def _summary(job: JobRow, *, status: str, has_record: bool) -> dict:
         "cover_letter_doc_url": job.cover_letter_doc_url,
         "viewable": status in VIEWABLE,
         "has_record": has_record,
+        "applied": cell_is_applied(job.applied) or status == "applied",
+        "section": row_section(job.status),
     }
 
 

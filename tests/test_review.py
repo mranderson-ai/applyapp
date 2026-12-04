@@ -4,12 +4,13 @@ import urllib.error
 import urllib.request
 
 import pytest
+from openpyxl import Workbook, load_workbook
 
 from applyapp.config import Settings
 from applyapp.coverage import keyword_coverage
 from applyapp.posting import UnsafeUrlError
-from applyapp.queue import append_job, fetch_all_jobs, retry_job, update_job
-from applyapp.review import build_job
+from applyapp.queue import append_job, fetch_all_jobs, mark_applied, requeue_job, retry_job, update_job
+from applyapp.review import build_job, build_queue
 from applyapp.runner import execute_run, process_jobs
 from applyapp.runs import load_record, record_from_state, save_record
 from applyapp.web import ReviewApp, bind_server, dispatch
@@ -107,6 +108,83 @@ def test_process_jobs_saves_a_record_and_keeps_the_error(tmp_path, monkeypatch):
     assert rows[3].status == "error"
 
 
+def test_completed_rows_can_be_marked_applied_and_returned(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    pending = append_job(settings, job_url="https://jobs.example.com/wait", company="Contoso", role="Analyst")
+    ready = append_job(settings, job_url="https://jobs.example.com/done", company="Northwind", role="Engineer")
+    update_job(
+        settings,
+        ready,
+        status="ready_for_review",
+        resume_doc_url="file:///tmp/resume.docx",
+        cover_letter_doc_url="file:///tmp/cover.docx",
+        error="old",
+        applied="TBD",
+    )
+    listed = {job["sheet_row"]: job for job in build_queue(settings)["jobs"]}
+    assert listed[pending.sheet_row]["section"] == "queue"
+    assert listed[ready.sheet_row]["section"] == "completed"
+    assert listed[ready.sheet_row]["applied"] is False
+
+    app = ReviewApp(settings)
+    headers = {"Host": "127.0.0.1", "Content-Type": "application/json"}
+    too_soon = dispatch(app, "POST", f"/api/jobs/{pending.sheet_row}/applied", headers, b"{}")
+    assert too_soon.status == 400
+    still_queued = dispatch(app, "POST", f"/api/jobs/{pending.sheet_row}/requeue", headers, b"{}")
+    assert still_queued.status == 400
+
+    applied = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/applied", headers, b"{}").body)
+    assert applied["job"]["applied"] is True
+    assert applied["job"]["section"] == "completed"
+    assert applied["job"]["resume_doc_url"] == "file:///tmp/resume.docx"
+    saved = load_workbook(tmp_path / "jobs.xlsx")
+    assert saved.active.cell(ready.sheet_row, 13).value == "Yes"
+
+    returned = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/requeue", headers, b"{}").body)
+    assert returned["job"]["section"] == "queue"
+    assert returned["job"]["status"] == "pending"
+    assert returned["job"]["applied"] is False
+    assert returned["job"]["resume_doc_url"] == ""
+    assert returned["job"]["cover_letter_doc_url"] == ""
+    assert returned["viewable"] is False
+    sheet = load_workbook(tmp_path / "jobs.xlsx").active
+    assert sheet.cell(ready.sheet_row, 9).value in ("", None)
+    assert sheet.cell(ready.sheet_row, 7).value in ("", None)
+    assert sheet.cell(ready.sheet_row, 8).value in ("", None)
+    assert sheet.cell(ready.sheet_row, 13).value in ("", None)
+    assert sheet.cell(ready.sheet_row, 10).value in ("", None)
+
+
+def test_mark_applied_adds_the_column_when_the_sheet_has_none(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    path = tmp_path / "jobs.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Job Postings", "Company", "Role", "Status", "Resume", "Cover Letter"])
+    sheet.append(["https://jobs.example.com/a", "Northwind", "Engineer", "ready_for_review", "file:///tmp/resume.docx", ""])
+    workbook.save(path)
+    settings = _settings(tmp_path)
+    marked = mark_applied(settings, 2)
+    assert marked.applied == "Yes"
+    saved = load_workbook(path).active
+    headers = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
+    headers = [header for header in headers if header]
+    assert "Posting Text" in headers
+    assert headers[-1] == "Applied"
+    applied_col = headers.index("Applied") + 1
+    resume_col = headers.index("Resume") + 1
+    status_col = headers.index("Status") + 1
+    assert saved.cell(2, applied_col).value == "Yes"
+    again = requeue_job(settings, 2)
+    assert again.status == ""
+    assert again.resume_doc_url == ""
+    cleared = load_workbook(path).active
+    assert cleared.cell(2, applied_col).value in ("", None)
+    assert cleared.cell(2, resume_col).value in ("", None)
+    assert cleared.cell(2, status_col).value in ("", None)
+
+
 def test_execute_run_stops_when_setup_is_incomplete(tmp_path):
     settings = _settings(tmp_path, anthropic_api_key="", local_seed_dir="", local_output_dir="")
     result = execute_run(settings)
@@ -132,9 +210,12 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         status, _headers, body = _request(httpd, "GET", "/")
         assert status == 200
         assert b"Add to queue" in body
+        assert b"menu-completed" in body
         status, _headers, script = _request(httpd, "GET", "/app.js")
         assert status == 200
         assert b"ATS keywords" in script
+        assert b"Mark applied" in script
+        assert b"Return to queue" in script
         status, _headers, added = _request(
             httpd,
             "POST",

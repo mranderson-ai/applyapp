@@ -29,6 +29,8 @@ class JobRow(BaseModel):
     # Values already written into the Resume and Cover Letter cells.
     resume_doc_url: str = ""
     cover_letter_doc_url: str = ""
+    # The Applied column is the human's own record that they submitted this one.
+    applied: str = ""
     # Column indexes are None when that header is absent from the Sheet.
     resume_col: int | None = None
     cover_col: int | None = None
@@ -38,6 +40,7 @@ class JobRow(BaseModel):
     processed_col: int | None = None
     company_col: int | None = None
     role_col: int | None = None
+    applied_col: int | None = None
 
 
 class JobAnalysis(BaseModel):

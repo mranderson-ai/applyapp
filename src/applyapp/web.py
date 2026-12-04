@@ -22,7 +22,7 @@ from urllib.parse import unquote, urlparse
 from applyapp.config import Settings
 from applyapp.errors import redact_secrets
 from applyapp.posting import UnsafeUrlError
-from applyapp.queue import append_job, retry_job
+from applyapp.queue import append_job, mark_applied, requeue_job, retry_job
 from applyapp.review import build_job, build_queue, resolve_target, source_labels
 from applyapp.runner import RunResult, execute_run, missing_runtime
 
@@ -32,6 +32,8 @@ _MAX_FILE = 20_000_000
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _JOB = re.compile(r"^/api/jobs/(\d+)$")
 _JOB_RETRY = re.compile(r"^/api/jobs/(\d+)/retry$")
+_JOB_APPLIED = re.compile(r"^/api/jobs/(\d+)/applied$")
+_JOB_REQUEUE = re.compile(r"^/api/jobs/(\d+)/requeue$")
 _JOB_OPEN = re.compile(r"^/api/jobs/(\d+)/open/(resume|cover|qa|folder)$")
 _JOB_FILE = re.compile(r"^/api/jobs/(\d+)/file/(resume|cover|qa)$")
 _STATIC = {
@@ -230,6 +232,14 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         match = _JOB_RETRY.fullmatch(path)
         if match:
             retry_job(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_APPLIED.fullmatch(path)
+        if match:
+            mark_applied(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_REQUEUE.fullmatch(path)
+        if match:
+            requeue_job(app.settings, int(match.group(1)))
             return _json(200, build_job(app.settings, int(match.group(1))))
         match = _JOB_OPEN.fullmatch(path)
         if match:

@@ -5,10 +5,12 @@ const STATUS_LABEL = {
   processing: "Running",
   ready_for_review: "Ready",
   error: "Error",
+  applied: "Applied",
 };
 
 const state = {
   jobs: [],
+  section: "queue",
   selected: null,
   detailToken: 0,
   detailStamp: "",
@@ -17,16 +19,55 @@ const state = {
 
 document.getElementById("add-form").addEventListener("submit", onAdd);
 document.getElementById("run-form").addEventListener("submit", onRun);
-window.addEventListener("hashchange", () => {
-  const row = rowFromHash();
-  if (row && row !== state.selected) selectRow(row);
-});
+document.getElementById("menu-queue").addEventListener("click", () => showSection("queue"));
+document.getElementById("menu-completed").addEventListener("click", () => showSection("completed"));
+window.addEventListener("hashchange", applyHash);
 
 refresh();
 
-function rowFromHash() {
-  const match = /^#(\d+)$/.exec(location.hash);
-  return match ? Number(match[1]) : null;
+function readHash() {
+  const match = /^#(?:(queue|completed)(?:\/(\d+))?|(\d+))$/.exec(location.hash);
+  if (!match) return { section: null, row: null };
+  if (match[3]) return { section: null, row: Number(match[3]) };
+  return { section: match[1], row: match[2] ? Number(match[2]) : null };
+}
+
+function writeHash() {
+  const next = state.selected ? `#${state.section}/${state.selected}` : `#${state.section}`;
+  if (location.hash !== next) location.hash = next;
+}
+
+function showSection(section) {
+  state.section = section;
+  const selected = state.jobs.find((job) => job.sheet_row === state.selected);
+  if (!selected || selected.section !== section) {
+    state.selected = null;
+    state.detailStamp = "";
+    state.detailReady = false;
+    renderEmpty();
+  }
+  writeHash();
+  renderMenu();
+  renderQueue();
+}
+
+function applyHash() {
+  const hashed = readHash();
+  if (hashed.section) state.section = hashed.section;
+  if (hashed.row && hashed.row !== state.selected) {
+    const job = state.jobs.find((item) => item.sheet_row === hashed.row);
+    if (job) state.section = job.section;
+    selectRow(hashed.row);
+    return;
+  }
+  if (!hashed.row && state.selected) {
+    state.selected = null;
+    state.detailStamp = "";
+    state.detailReady = false;
+    renderEmpty();
+  }
+  renderMenu();
+  renderQueue();
 }
 
 async function onAdd(event) {
@@ -90,11 +131,19 @@ async function refresh() {
   try {
     const data = await api("/api/queue");
     state.jobs = data.jobs || [];
+    const hashed = readHash();
+    if (!state.selected) {
+      if (hashed.section) state.section = hashed.section;
+      if (hashed.row) {
+        const hashedJob = state.jobs.find((job) => job.sheet_row === hashed.row);
+        if (hashedJob) state.section = hashedJob.section;
+      }
+    }
     renderChrome(data);
+    renderMenu();
     renderQueue();
-    const hashed = rowFromHash();
-    if (!state.selected && hashed && state.jobs.some((job) => job.sheet_row === hashed)) {
-      selectRow(hashed);
+    if (!state.selected && hashed.row && state.jobs.some((job) => job.sheet_row === hashed.row)) {
+      selectRow(hashed.row);
     }
     const selected = state.jobs.find((job) => job.sheet_row === state.selected);
     if (state.selected && !selected) {
@@ -112,7 +161,24 @@ async function refresh() {
 }
 
 function stamp(job) {
-  return [job.status, job.processed_at, job.error, job.has_record, job.resume_doc_url].join("|");
+  return [job.status, job.applied, job.section, job.processed_at, job.error, job.has_record, job.resume_doc_url, job.cover_letter_doc_url].join("|");
+}
+
+function renderMenu() {
+  const counts = { queue: 0, completed: 0 };
+  state.jobs.forEach((job) => {
+    if (counts[job.section] !== undefined) counts[job.section] += 1;
+  });
+  ["queue", "completed"].forEach((section) => {
+    const button = document.getElementById(`menu-${section}`);
+    document.getElementById(`count-${section}`).textContent = String(counts[section]);
+    const selected = state.section === section;
+    button.classList.toggle("is-selected", selected);
+    if (selected) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  document.getElementById("run-form").hidden = state.section !== "queue";
+  document.getElementById("job-nav").setAttribute("aria-label", state.section === "queue" ? "Job queue" : "Completed jobs");
 }
 
 function renderChrome(data) {
@@ -139,9 +205,11 @@ function renderChrome(data) {
 }
 
 function renderQueue() {
-  const counts = { pending: 0, processing: 0, ready_for_review: 0, error: 0 };
-  state.jobs.forEach((job) => {
-    if (counts[job.status] !== undefined) counts[job.status] += 1;
+  const visible = state.jobs.filter((job) => job.section === state.section);
+  const counts = { pending: 0, processing: 0, ready_for_review: 0, error: 0, applied: 0 };
+  visible.forEach((job) => {
+    if (job.applied) counts.applied += 1;
+    else if (counts[job.status] !== undefined) counts[job.status] += 1;
   });
   const box = document.getElementById("counts");
   box.replaceChildren();
@@ -150,7 +218,7 @@ function renderQueue() {
     const meter = el("div", {
       class: "meter",
       role: "img",
-      "aria-label": `${counts.pending} pending, ${counts.processing} running, ${counts.ready_for_review} ready, ${counts.error} error`,
+      "aria-label": `${counts.pending} pending, ${counts.processing} running, ${counts.ready_for_review} ready, ${counts.error} error, ${counts.applied} applied`,
     });
     Object.keys(counts).forEach((key) => {
       if (!counts[key]) return;
@@ -164,6 +232,7 @@ function renderQueue() {
       ["processing", "Running"],
       ["ready_for_review", "Ready"],
       ["error", "Error"],
+      ["applied", "Applied"],
     ].forEach(([key, label]) => {
       if (!counts[key]) return;
       const item = el("li", {}, [`${counts[key]} ${label}`]);
@@ -175,18 +244,22 @@ function renderQueue() {
   }
   const queue = document.getElementById("queue");
   queue.replaceChildren();
-  if (!state.jobs.length) {
-    queue.append(el("p", { class: "muted" }, ["No jobs yet. Paste a public posting URL."]));
+  if (!visible.length) {
+    const empty = state.section === "completed"
+      ? "No completed jobs yet. Finished rows show up here."
+      : "No jobs in the queue. Paste a public posting URL.";
+    queue.append(el("p", { class: "muted" }, [empty]));
     return;
   }
-  state.jobs.forEach((job) => {
+  visible.forEach((job) => {
     const button = el("button", { type: "button", class: "queue-item", "data-row": String(job.sheet_row) });
     if (job.sheet_row === state.selected) {
       button.classList.add("is-selected");
       button.setAttribute("aria-current", "true");
     }
+    const [pillClass, pillLabel] = pillFor(job);
     button.append(
-      el("span", { class: `pill ${job.status}` }, [STATUS_LABEL[job.status] || job.status]),
+      el("span", { class: `pill ${pillClass}` }, [pillLabel]),
       el("strong", {}, [jobTitle(job)]),
       el("small", {}, [job.job_url]),
     );
@@ -208,20 +281,26 @@ function hostOf(url) {
   }
 }
 
+function pillFor(job) {
+  if (job.applied) return ["applied", "Applied"];
+  return [job.status, STATUS_LABEL[job.status] || job.status];
+}
+
 function selectRow(sheetRow) {
+  const job = state.jobs.find((item) => item.sheet_row === sheetRow);
+  if (job) state.section = job.section;
   state.selected = sheetRow;
-  const next = `#${sheetRow}`;
-  if (location.hash !== next) location.hash = next;
+  writeHash();
+  renderMenu();
   renderQueue();
   loadDetail(sheetRow);
 }
 
 function renderEmpty() {
-  document.getElementById("detail").replaceChildren(
-    el("p", { class: "empty" }, [
-      "Select a row. The fit map, keyword coverage, and preview appear when it is ready for review or the run has errored.",
-    ]),
-  );
+  const message = state.section === "completed"
+    ? "Select a completed row to proofread it, mark it applied, or return it to the queue."
+    : "Select a queued row. The fit map, keyword coverage, and preview appear when it is ready for review or the run has errored.";
+  document.getElementById("detail").replaceChildren(el("p", { class: "empty" }, [message]));
 }
 
 function loadDetail(sheetRow) {
@@ -255,7 +334,8 @@ function renderDetail(data) {
   const role = data.role || job.role;
   const title = company && role ? `${company} — ${role}` : company || role || hostOf(job.job_url);
   const head = el("header", { class: "detail-head" });
-  head.append(el("p", { class: `status ${job.status}` }, [STATUS_LABEL[job.status] || job.status]));
+  const [statusClass, statusLabel] = pillFor(job);
+  head.append(el("p", { class: `status ${statusClass}` }, [statusLabel]));
   head.append(el("h2", {}, [title]));
   const meta = el("p", { class: "meta" });
   const href = safeHttp(job.job_url);
@@ -277,6 +357,7 @@ function renderDetail(data) {
   }
   main.append(head);
   if (data.viewable) main.append(fileBar(job.sheet_row, data.files || {}));
+  if (job.section === "completed") main.append(actionBar(job));
   if (data.error) main.append(el("p", { class: "banner error", role: "alert" }, [data.error]));
   if (data.banner) main.append(el("p", { class: "banner", role: "status" }, [data.banner]));
   if (data.note) main.append(el("p", { class: "note" }, [data.note]));
@@ -291,18 +372,49 @@ function renderDetail(data) {
     details.append(el("pre", { class: "posting-text" }, [data.posting_text]));
     main.append(details);
   }
-  if (job.status === "ready_for_review" || job.status === "error") {
-    const retry = el("button", { type: "button", class: "retry" }, ["Mark pending and run again later"]);
-    retry.addEventListener("click", () => {
-      api(`/api/jobs/${job.sheet_row}/retry`, { method: "POST", body: "{}" })
-        .then(() => refresh())
-        .catch((err) => {
-          const note = document.getElementById("open-note");
-          if (note) note.textContent = err.message;
-        });
-    });
-    main.append(retry);
+}
+
+function actionBar(job) {
+  const bar = el("div", { class: "actions" });
+  const note = el("p", { id: "action-note", class: "muted" }, [
+    job.applied
+      ? "Applied is Yes on this row. Returning it to the queue clears that, the status, and the resume and cover letter links."
+      : "Mark applied after you submit it yourself. Return to queue clears the status and the resume and cover letter links.",
+  ]);
+  let mark = null;
+  if (!job.applied) {
+    mark = el("button", { type: "button", class: "text-button" }, ["Mark applied"]);
+    mark.addEventListener("click", () => runAction(job.sheet_row, "applied", mark, back));
   }
+  const back = el("button", { type: "button", class: "quiet" }, ["Return to queue"]);
+  back.addEventListener("click", () => {
+    const ok = window.confirm("Return this job to the queue? That clears the status, the resume and cover letter links, and Applied.");
+    if (!ok) return;
+    runAction(job.sheet_row, "requeue", mark, back);
+  });
+  if (mark) bar.append(mark);
+  bar.append(back, note);
+  return bar;
+}
+
+function runAction(row, name, mark, back) {
+  if (mark) mark.disabled = true;
+  back.disabled = true;
+  api(`/api/jobs/${row}/${name}`, { method: "POST", body: "{}" })
+    .then((data) => {
+      state.section = data.job.section;
+      state.selected = row;
+      state.detailStamp = "";
+      state.detailReady = false;
+      writeHash();
+      return refresh();
+    })
+    .catch((err) => {
+      const note = document.getElementById("action-note");
+      if (note) note.textContent = err.message;
+      if (mark) mark.disabled = false;
+      back.disabled = false;
+    });
 }
 
 function passPill(ok, label) {
