@@ -9,10 +9,10 @@
   <key>ProgramArguments</key>
   <array>
     <string>{python}</string>
-    <string>-m</string>
-    <string>applyapp</string>
-    <string>run</string>
+    <string>{root}/scripts/run_daily.py</string>
   </array>
+  <key>RunAtLoad</key>
+  <true/>
   <key>StartCalendarInterval</key>
   <dict>
     <key>Hour</key>
@@ -20,6 +20,8 @@
     <key>Minute</key>
     <integer>0</integer>
   </dict>
+  <key>StartInterval</key>
+  <integer>900</integer>
   <key>StandardOutPath</key>
   <string>{logfile}</string>
   <key>StandardErrorPath</key>

@@ -33,4 +33,4 @@ PY
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$DEST"
 launchctl enable "gui/$(id -u)/$LABEL"
-echo "Scheduled ApplyApp for 7:00 local time. Test with: launchctl kickstart -k gui/$(id -u)/$LABEL"
+echo "Scheduled ApplyApp for 7:00 local time. If the Mac is asleep then, it runs once later that day when you are logged in. Test with: launchctl kickstart -k gui/$(id -u)/$LABEL"

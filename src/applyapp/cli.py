@@ -1,6 +1,8 @@
 """CLI for the unattended worker: `run`, `auth`, `doctor`.
 
-`run` is what LaunchAgent calls at 7am. It takes a file lock, loads pending
+`run` processes the queue. The 7am LaunchAgent calls `scripts/run_daily.py`, which
+starts `run` once per day at 7:00 or the first time the Mac is awake after that.
+`run` takes a file lock, loads pending
 (and stuck `processing`) rows from the Sheet or jobs.xlsx, optionally `--limit`s
 them, and invokes the graph per row. Failures write a real exception into the
 Error column.

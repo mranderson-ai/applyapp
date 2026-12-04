@@ -117,7 +117,7 @@ chmod +x scripts/install_scheduler.sh
 ./scripts/install_scheduler.sh
 ```
 
-That installs a macOS LaunchAgent. Logs go to `logs/daily.log`. Cloud Scheduler can wait until this is running reliably on the Mac.
+That installs a macOS LaunchAgent for 7:00 local time. You need to be logged in. If the Mac is asleep or shut at 7:00, the same day’s run starts the next time you are logged in and awake. It does not run twice. Logs go to `logs/daily.log`. Run the installer again after pulling this change so the existing schedule picks it up. Cloud Scheduler can wait until this is running reliably on the Mac.
 
 ## Document location
 
