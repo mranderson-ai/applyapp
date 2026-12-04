@@ -1,4 +1,4 @@
-from applyapp.google.sheets import job_field_writes, jobs_from_grid
+from applyapp.google.sheets import all_jobs_from_grid, blank_row, job_field_writes, jobs_from_grid
 from applyapp.models import JobRow
 
 HEADERS = [
@@ -27,6 +27,26 @@ def test_pending_and_processing_are_runnable():
     assert [job.sheet_row for job in jobs] == [2, 3]
     assert jobs[0].company == "Northwind"
     assert jobs[1].status == "processing"
+
+
+def test_all_jobs_keep_finished_rows_and_file_links():
+    rows = [
+        HEADERS,
+        ["https://jobs.example.com/a", "Northwind", "Partner", "", "", "", "", "pending", ""],
+        ["https://jobs.example.com/b", "Contoso", "SE", "", "", "", "", "processing", ""],
+        ["https://jobs.example.com/c", "X", "Y", "", "", "http://docs", "", "ready_for_review", ""],
+        ["https://jobs.example.com/d", "Z", "W", "", "", "", "", "error", "boom"],
+    ]
+    jobs = all_jobs_from_grid(rows)
+    assert [job.status for job in jobs] == ["pending", "processing", "ready_for_review", "error"]
+    assert jobs[2].resume_doc_url == "http://docs"
+    assert jobs[3].error == "boom"
+
+
+def test_blank_row_follows_headers():
+    headers = ["Company", "Job Postings", "Role", "Posting Text"]
+    row = blank_row(headers, job_url="https://jobs.example.com/a", company="Northwind", role="AE", posting_text="Own it.")
+    assert row == ["Northwind", "https://jobs.example.com/a", "AE", "Own it."]
 
 
 def test_blank_status_with_url_is_pending():

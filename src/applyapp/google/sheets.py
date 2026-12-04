@@ -58,6 +58,11 @@ def _col_index(headers: list[str], names: tuple[str, ...]) -> int | None:
     return None
 
 
+def header_index(headers: list[str], names: tuple[str, ...]) -> int | None:
+    """0-based column for the first matching header, or None."""
+    return _col_index(headers, names)
+
+
 def _a1(col_index: int, row: int) -> str:
     col = col_index + 1
     letters = ""
@@ -88,8 +93,79 @@ def fetch_pending_jobs(settings: Settings) -> list[JobRow]:
     return jobs_from_grid(_read_grid(settings))
 
 
-def jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
-    """Pure ingest (no network) so tests can cover header mapping and pending rules."""
+def fetch_all_jobs(settings: Settings) -> list[JobRow]:
+    """Every URL row, including ready and error, for the review page."""
+    ensure_posting_text_column(settings)
+    return all_jobs_from_grid(_read_grid(settings))
+
+
+def append_sheet_row(
+    settings: Settings,
+    *,
+    job_url: str,
+    company: str = "",
+    role: str = "",
+    posting_text: str = "",
+) -> JobRow:
+    """Add one row to the Sheet and return it. The caller has already checked the URL."""
+    ensure_posting_text_column(settings)
+    grid = _read_grid(settings)
+    headers = list(grid[0]) if grid else [
+        "Job Postings",
+        "Company",
+        "Role",
+        "Posting Text",
+        "Organization",
+        "Level",
+        "Resume",
+        "Cover Letter",
+        "Status",
+        "Error",
+        "Output",
+        "Processed",
+    ]
+    values = blank_row(headers, job_url=job_url, company=company, role=role, posting_text=posting_text)
+    service = sheets_service(settings)
+    service.spreadsheets().values().append(
+        spreadsheetId=_sheet_id(settings),
+        range="A1",
+        valueInputOption="RAW",
+        insertDataOption="INSERT_ROWS",
+        body={"values": [values]},
+    ).execute()
+    matches = [job for job in all_jobs_from_grid(_read_grid(settings)) if job.job_url == job_url]
+    if not matches:
+        raise RuntimeError("The queue did not return the row that was just added.")
+    return matches[-1]
+
+
+def blank_row(
+    headers: list[str],
+    *,
+    job_url: str,
+    company: str = "",
+    role: str = "",
+    posting_text: str = "",
+) -> list[str]:
+    """One new queue row aligned to whatever headers the sheet already uses."""
+    if _col_index(headers, URL_HEADERS) is None:
+        raise RuntimeError("The queue has no Job Postings column.")
+    row = [""] * len(headers)
+
+    def put(names: tuple[str, ...], value: str) -> None:
+        index = _col_index(headers, names)
+        if index is not None and value:
+            row[index] = value
+
+    put(URL_HEADERS, job_url)
+    put(COMPANY_HEADERS, company)
+    put(ROLE_HEADERS, role)
+    put(POSTING_TEXT_HEADERS, posting_text)
+    return row
+
+
+def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
+    """Every row with a public http(s) URL, including finished and failed rows."""
     if not rows:
         return []
     headers = rows[0]
@@ -119,16 +195,6 @@ def jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
         if not job_url:
             continue
 
-        status = cell(status_col).lower()
-        resume_link = cell(resume_col)
-        cover_link = cell(cover_col)
-        already_done = bool(resume_link or cover_link)
-        if status_col is None:
-            if already_done:
-                continue
-        elif status not in PENDING_STATUSES:
-            continue
-
         company = cell(company_col) or cell(org_col)
         role = cell(role_col)
         posting_text = cell(posting_text_col)
@@ -145,10 +211,12 @@ def jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
                 company=company,
                 role=role,
                 posting_text=posting_text,
-                status=status,
+                status=cell(status_col).lower(),
                 processed_at=cell(processed_col),
                 output_folder_url=cell(output_col),
                 error=cell(error_col),
+                resume_doc_url=cell(resume_col),
+                cover_letter_doc_url=cell(cover_col),
                 resume_col=resume_col,
                 cover_col=cover_col,
                 status_col=status_col,
@@ -160,6 +228,24 @@ def jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
             )
         )
     return jobs
+
+
+def jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
+    """Pending and stuck rows. Pure (no network) so tests can cover header mapping."""
+    if not rows:
+        return []
+    headers = rows[0]
+    status_col = _col_index(headers, STATUS_HEADERS)
+    pending: list[JobRow] = []
+    for job in all_jobs_from_grid(rows):
+        already_done = bool(job.resume_doc_url or job.cover_letter_doc_url)
+        if status_col is None:
+            if already_done:
+                continue
+        elif job.status not in PENDING_STATUSES:
+            continue
+        pending.append(job)
+    return pending
 
 
 def field_columns(job: JobRow) -> dict[str, int | None]:

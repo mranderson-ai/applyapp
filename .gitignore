@@ -23,5 +23,7 @@ id_ed25519
 secrets/
 logs/
 tmp/
+runs/
+.runs/
 .DS_Store
 .python-version

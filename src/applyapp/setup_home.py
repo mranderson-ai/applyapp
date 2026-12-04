@@ -44,6 +44,7 @@ def init_home(home: Path, env_file: Path | None = None) -> list[str]:
         "Each row makes several model calls. Check the provider's price before a long run.",
         "Then run: python -m applyapp doctor",
         "Then run: python -m applyapp run --limit 1",
+        "Review in a browser: python -m applyapp ui",
     ]
 
 
@@ -188,6 +189,7 @@ def _interview_local(env_path: Path, input_func, home: Path) -> list[str]:
         f"Job Roles: {jobs_path}",
         f"Env:    wrote {env_path}",
         "Paste a public job URL in column A and leave Status blank, then run again.",
+        "Review in a browser: python -m applyapp ui",
     ]
 
 
@@ -211,6 +213,7 @@ def _interview_google(env_path: Path, input_func) -> list[str]:
     return [
         f"Env: wrote {env_path}",
         "Add credentials.json, then run: python -m applyapp auth",
+        "Review in a browser: python -m applyapp ui",
     ]
 
 

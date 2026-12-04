@@ -10,7 +10,8 @@ are Google Docs or formatted .docx files for a human to proofread. Nothing is
 submitted to an ATS automatically.
 
 This package is meant to run unattended (`python -m applyapp run` or the 7am
-LaunchAgent), not from Cursor chat.
+LaunchAgent) or from the local review page (`python -m applyapp ui`). The page
+does not submit applications.
 """
 
 __version__ = "0.1.0"

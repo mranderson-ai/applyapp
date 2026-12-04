@@ -1,0 +1,395 @@
+"""Local review page. Bind is 127.0.0.1 only.
+
+The page is a later desktop window's contents. This process serves it and
+calls the same queue, files, and run lock as `applyapp run`. POST bodies must
+be JSON so a page on another site cannot submit the form.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import subprocess
+import sys
+import threading
+import webbrowser
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from applyapp.config import Settings
+from applyapp.errors import redact_secrets
+from applyapp.posting import UnsafeUrlError
+from applyapp.queue import append_job, retry_job
+from applyapp.review import build_job, build_queue, resolve_target, source_labels
+from applyapp.runner import RunResult, execute_run, missing_runtime
+
+logger = logging.getLogger("applyapp")
+_MAX_BODY = 1_000_000
+_MAX_FILE = 20_000_000
+_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_JOB = re.compile(r"^/api/jobs/(\d+)$")
+_JOB_RETRY = re.compile(r"^/api/jobs/(\d+)/retry$")
+_JOB_OPEN = re.compile(r"^/api/jobs/(\d+)/open/(resume|cover|qa|folder)$")
+_JOB_FILE = re.compile(r"^/api/jobs/(\d+)/file/(resume|cover|qa)$")
+_STATIC = {
+    "index.html": "text/html; charset=utf-8",
+    "app.css": "text/css; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+}
+_SECURITY = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
+
+@dataclass
+class HTTPResponse:
+    status: int = 200
+    body: bytes = b""
+    content_type: str = "application/json; charset=utf-8"
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+class RunSupervisor:
+    """One background run. The queue lock still stops a second process."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self.running = False
+        self.last: dict | None = None
+
+    def start(self, settings: Settings, limit: int | None) -> dict:
+        with self._guard:
+            if self.running:
+                return {"started": False, "running": True, "message": "A run is already in progress."}
+            self.running = True
+        thread = threading.Thread(target=self._run, args=(settings, limit), name="applyapp-run", daemon=True)
+        thread.start()
+        return {"started": True, "running": True}
+
+    def status(self) -> dict:
+        with self._guard:
+            return {"running": self.running, "last": self.last}
+
+    def _run(self, settings: Settings, limit: int | None) -> None:
+        try:
+            result = execute_run(settings, limit=limit)
+        except Exception as exc:
+            logger.exception("Review run failed")
+            result = RunResult(exit_code=1, message=redact_secrets(str(exc))[:500])
+        with self._guard:
+            self.running = False
+            self.last = result.to_public()
+
+
+class ReviewApp:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.supervisor = RunSupervisor()
+
+
+class ReviewServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def bind_server(app: ReviewApp, port: int = 0) -> ReviewServer:
+    return ReviewServer(("127.0.0.1", port), handler_for(app))
+
+
+def serve(settings: Settings, *, port: int = 8765, open_browser: bool = True) -> int:
+    """Block until Ctrl+C. Prints the local URL. Returns a process exit code."""
+    app = ReviewApp(settings)
+    try:
+        httpd = bind_server(app, port)
+    except OSError as exc:
+        print(f"Could not listen on 127.0.0.1:{port}: {exc}")
+        return 1
+    host, bound = httpd.server_address[:2]
+    url = f"http://{host}:{bound}/"
+    queue_label, store_label = source_labels(settings)
+    print(queue_label)
+    print(store_label)
+    print(f"Review page: {url}")
+    print("Nothing is submitted from this page. Ctrl+C stops it.")
+    if open_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            logger.exception("Could not open a browser")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print()
+        return 0
+    finally:
+        httpd.server_close()
+    return 0
+
+
+def dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) -> HTTPResponse:
+    try:
+        return _dispatch(app, method, target, headers, body)
+    except UnsafeUrlError as exc:
+        return _error(400, str(exc))
+    except KeyError:
+        return _error(404, "That row is not in the queue.")
+    except PermissionError:
+        return _error(403, "That file is outside the output folder.")
+    except LookupError as exc:
+        return _error(404, str(exc) or "That file is not on this computer.")
+    except ValueError as exc:
+        return _error(400, str(exc))
+    except RuntimeError as exc:
+        logger.warning("Review request failed: %s", redact_secrets(str(exc)))
+        return _error(400, str(exc))
+    except Exception:
+        logger.exception("Review request failed")
+        return _error(500, "The review page hit an unexpected error.")
+
+
+def handler_for(app: ReviewApp):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self) -> None:
+            self._handle("GET")
+
+        def do_POST(self) -> None:
+            self._handle("POST")
+
+        def log_message(self, fmt: str, *args) -> None:
+            logger.debug("%s - %s", self.address_string(), fmt % args)
+
+        def _handle(self, method: str) -> None:
+            try:
+                body = _read_body(self.headers, self.rfile) if method == "POST" else b""
+            except ValueError as exc:
+                self._send(_error(400, str(exc)))
+                return
+            self._send(dispatch(app, method, self.path, self.headers, body))
+
+        def _send(self, response: HTTPResponse) -> None:
+            try:
+                self.send_response(response.status)
+                self.send_header("Content-Type", response.content_type)
+                self.send_header("Content-Length", str(len(response.body)))
+                self.send_header("Connection", "close")
+                for key, value in _SECURITY.items():
+                    self.send_header(key, value)
+                for key, value in response.headers.items():
+                    self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(response.body)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+
+    return Handler
+
+
+def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) -> HTTPResponse:
+    if not _host_ok(headers):
+        return _error(403, "The review page is only on this computer.")
+    if method == "POST" and not _origin_ok(headers):
+        return _error(403, "The review page is only on this computer.")
+    path = _request_path(target)
+    if method == "GET" and path in {"/", "/index.html"}:
+        return _static("index.html")
+    if method == "GET" and path in {"/app.css", "/app.js"}:
+        return _static(path[1:])
+    if method == "GET" and path == "/api/queue":
+        return _json(200, _queue_payload(app))
+    match = _JOB.fullmatch(path)
+    if method == "GET" and match:
+        return _json(200, build_job(app.settings, int(match.group(1))))
+    match = _JOB_FILE.fullmatch(path)
+    if method == "GET" and match:
+        return _download(app, int(match.group(1)), match.group(2))
+    if method == "POST":
+        _require_json(headers)
+        payload = _object(body)
+        if path == "/api/jobs":
+            job = append_job(
+                app.settings,
+                job_url=str(payload.get("job_url") or ""),
+                company=str(payload.get("company") or ""),
+                role=str(payload.get("role") or ""),
+                posting_text=str(payload.get("posting_text") or ""),
+            )
+            return _json(201, build_job(app.settings, job.sheet_row)["job"])
+        if path == "/api/run":
+            return _start_run(app, payload)
+        match = _JOB_RETRY.fullmatch(path)
+        if match:
+            retry_job(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_OPEN.fullmatch(path)
+        if match:
+            return _json(200, _open(app, int(match.group(1)), match.group(2)))
+    return _error(404, "Not found.")
+
+
+def _queue_payload(app: ReviewApp) -> dict:
+    payload = build_queue(app.settings)
+    status = app.supervisor.status()
+    payload["running"] = status["running"]
+    payload["last_run"] = status["last"]
+    payload["missing"] = missing_runtime(app.settings)
+    return payload
+
+
+def _start_run(app: ReviewApp, payload: dict) -> HTTPResponse:
+    missing = missing_runtime(app.settings)
+    if missing:
+        response = _error(400, "ApplyApp is not ready to run.")
+        body = json.loads(response.body)
+        body["missing"] = missing
+        response.body = json.dumps(body).encode("utf-8")
+        return response
+    limit = _limit(payload)
+    started = app.supervisor.start(app.settings, limit)
+    if not started["started"]:
+        return _json(409, started)
+    return _json(202, started)
+
+
+def _open(app: ReviewApp, sheet_row: int, which: str) -> dict:
+    target = resolve_target(app.settings, sheet_row, which)
+    result: dict[str, object] = {"opened": False, "kind": target.kind}
+    if target.kind == "https":
+        result["url"] = target.value
+    elif target.kind == "file":
+        result["download"] = f"/api/jobs/{sheet_row}/file/{which}"
+    else:
+        result["path"] = target.value
+    if sys.platform == "darwin":
+        try:
+            subprocess.run(["/usr/bin/open", target.value], check=True)
+        except (OSError, subprocess.CalledProcessError):
+            logger.warning("Could not open the %s file for row %s", which, sheet_row)
+        else:
+            result["opened"] = True
+    return result
+
+
+def _download(app: ReviewApp, sheet_row: int, which: str) -> HTTPResponse:
+    target = resolve_target(app.settings, sheet_row, which)
+    if target.kind == "https":
+        return HTTPResponse(status=302, body=b"", content_type="text/plain; charset=utf-8", headers={"Location": target.value})
+    if target.kind != "file":
+        raise LookupError("That file is not on this computer.")
+    path = Path(target.value)
+    if path.stat().st_size > _MAX_FILE:
+        raise ValueError("That file is too large to download from the review page.")
+    filename = target.filename.replace('"', "")
+    return HTTPResponse(
+        status=200,
+        body=path.read_bytes(),
+        content_type=_DOCX,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _static(name: str) -> HTTPResponse:
+    content_type = _STATIC[name]
+    return HTTPResponse(status=200, body=_read_static(name), content_type=content_type)
+
+
+def _read_static(name: str) -> bytes:
+    from importlib.resources import files
+
+    resource = files("applyapp").joinpath("ui", name)
+    try:
+        if resource.is_file():
+            return resource.read_bytes()
+    except (FileNotFoundError, OSError):
+        pass
+    path = Path(__file__).resolve().parent / "ui" / name
+    if path.is_file():
+        return path.read_bytes()
+    raise FileNotFoundError(name)
+
+
+def _json(status: int, payload: dict) -> HTTPResponse:
+    return HTTPResponse(status=status, body=json.dumps(payload).encode("utf-8"))
+
+
+def _error(status: int, message: str) -> HTTPResponse:
+    return _json(status, {"error": redact_secrets(message)[:500]})
+
+
+def _request_path(target: str) -> str:
+    path = unquote(urlparse(target).path)
+    if "\\" in path or ".." in path.split("/"):
+        raise PermissionError("That file is outside the output folder.")
+    if not path.startswith("/"):
+        path = "/" + path
+    if len(path) > 1:
+        path = path.rstrip("/")
+    return path
+
+
+def _host_ok(headers) -> bool:
+    host = str(headers.get("Host") or "")
+    hostname = host.split(":")[0].strip("[]").lower()
+    return hostname in {"127.0.0.1", "localhost"}
+
+
+def _origin_ok(headers) -> bool:
+    origin = headers.get("Origin")
+    if not origin:
+        return True
+    hostname = (urlparse(str(origin)).hostname or "").lower()
+    return hostname in {"127.0.0.1", "localhost"}
+
+
+def _require_json(headers) -> None:
+    content_type = str(headers.get("Content-Type") or "")
+    if content_type.split(";")[0].strip().lower() != "application/json":
+        raise ValueError("Send JSON.")
+
+
+def _object(body: bytes) -> dict:
+    if not body:
+        return {}
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Send JSON.") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Send a JSON object.")
+    return payload
+
+
+def _limit(payload: dict) -> int | None:
+    if "limit" not in payload or payload["limit"] in (None, ""):
+        return None
+    limit = payload["limit"]
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise ValueError("Limit must be a whole number.")
+    if limit < 1:
+        raise ValueError("Limit must be at least 1.")
+    if limit > 100:
+        raise ValueError("Limit must be 100 or fewer.")
+    return limit
+
+
+def _read_body(headers, stream) -> bytes:
+    raw = headers.get("Content-Length")
+    if raw in (None, ""):
+        return b""
+    try:
+        length = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Send JSON.") from exc
+    if length < 0 or length > _MAX_BODY:
+        raise ValueError("Request is too large.")
+    return stream.read(length) if length else b""

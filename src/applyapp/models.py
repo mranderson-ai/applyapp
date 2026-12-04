@@ -26,6 +26,9 @@ class JobRow(BaseModel):
     processed_at: str = ""
     output_folder_url: str = ""
     error: str = ""
+    # Values already written into the Resume and Cover Letter cells.
+    resume_doc_url: str = ""
+    cover_letter_doc_url: str = ""
     # Column indexes are None when that header is absent from the Sheet.
     resume_col: int | None = None
     cover_col: int | None = None

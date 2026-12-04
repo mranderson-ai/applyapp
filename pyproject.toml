@@ -38,6 +38,7 @@ where = ["src"]
 applyapp = [
   "examples/seeds/*",
   "examples/Agent Project Docs/*",
+  "ui/*",
 ]
 
 [tool.pytest.ini_options]
