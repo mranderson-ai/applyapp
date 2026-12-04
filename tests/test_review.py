@@ -1,0 +1,309 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from applyapp.config import Settings
+from applyapp.coverage import keyword_coverage
+from applyapp.posting import UnsafeUrlError
+from applyapp.queue import append_job, fetch_all_jobs, retry_job, update_job
+from applyapp.review import build_job
+from applyapp.runner import execute_run, process_jobs
+from applyapp.runs import load_record, record_from_state, save_record
+from applyapp.web import ReviewApp, bind_server, dispatch
+
+
+def test_keyword_coverage_matches_phrases_and_not_prefixes():
+    resume = "Built CI/CD pipelines in Kubernetes. Node.js services. Shipping Go tools. C# and C++."
+    items = {item["keyword"]: item["covered"] for item in keyword_coverage(
+        ["Kubernetes", "kubernetes", "CI/CD", "Node.js", "Go", "going", "C#", "C++", "Rust", "  "],
+        resume,
+    )}
+    assert items["Kubernetes"] is True
+    assert "kubernetes" not in items
+    assert items["CI/CD"] is True
+    assert items["Node.js"] is True
+    assert items["Go"] is True
+    assert items["going"] is False
+    assert items["C#"] is True
+    assert items["C++"] is True
+    assert items["Rust"] is False
+    assert keyword_coverage(["Go"], "We are going to the algorithm")[0]["covered"] is False
+
+
+def test_private_url_is_not_added(tmp_path):
+    settings = _settings(tmp_path)
+    with pytest.raises(UnsafeUrlError):
+        append_job(settings, job_url="http://127.0.0.1/latest/meta-data/")
+    assert fetch_all_jobs(settings) == []
+
+
+def test_local_append_and_retry(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    first = append_job(
+        settings,
+        job_url="https://jobs.example.com/a",
+        company="Northwind",
+        role="Engineer",
+        posting_text="Own the platform.",
+    )
+    second = append_job(settings, job_url="https://jobs.example.com/b")
+    assert first.sheet_row == 2
+    assert second.sheet_row == 3
+    assert first.posting_text == "Own the platform."
+    saved = update_job(settings, second, status="error", error="boom")
+    assert saved.status == "error"
+    retried = retry_job(settings, second.sheet_row)
+    assert retried.status == "pending"
+    assert retried.error == ""
+    assert [job.sheet_row for job in fetch_all_jobs(settings)] == [2, 3]
+
+
+def test_process_jobs_saves_a_record_and_keeps_the_error(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    append_job(settings, job_url="https://jobs.example.com/ok", company="Northwind", role="Engineer")
+    append_job(settings, job_url="https://jobs.example.com/bad")
+
+    class Graph:
+        def stream(self, state, stream_mode="values"):
+            url = state["job"].job_url
+            if url.endswith("/bad"):
+                yield {**state, "posting_text": "partial posting"}
+                raise RuntimeError("network down")
+            yield {
+                **state,
+                "posting_text": "Python and Kubernetes.",
+                "analysis": {
+                    "company": "Northwind",
+                    "role_title": "Engineer",
+                    "must_have_skills": ["Python"],
+                    "keywords_for_ats": ["Python"],
+                    "gaps_do_not_fabricate": ["Kubernetes"],
+                },
+                "resume": {"full_text": "Python services", "omitted_requirements": ["Kubernetes"]},
+                "cover_letter": {"full_text": "Dear Northwind Team", "omitted_requirements": []},
+                "critique": {"resume_pass": True, "cover_letter_pass": True},
+                "revision_count": 1,
+            }
+
+    result = process_jobs(settings, Graph())
+    assert result.failures == 1
+    assert result.exit_code == 1
+    ready = load_record(settings, 2)
+    assert ready["status"] == "ready_for_review"
+    assert ready["resume_text"] == "Python services"
+    assert "Kubernetes" in ready["qa_notes"]
+    assert (tmp_path / "runs" / "row-2.json").stat().st_mode & 0o777 == 0o600
+    failed = load_record(settings, 3)
+    assert failed["posting_text"] == "partial posting"
+    assert "network down" in failed["error"]
+    rows = {job.sheet_row: job for job in fetch_all_jobs(settings)}
+    # mark_processed lives in the real graph. This fake graph only checks the record.
+    assert rows[2].status == "processing"
+    assert rows[3].status == "error"
+
+
+def test_execute_run_stops_when_setup_is_incomplete(tmp_path):
+    settings = _settings(tmp_path, anthropic_api_key="", local_seed_dir="", local_output_dir="")
+    result = execute_run(settings)
+    assert result.exit_code == 1
+    assert result.missing
+
+
+def test_execute_run_with_an_empty_queue(tmp_path):
+    settings = _settings(tmp_path)
+    result = execute_run(settings)
+    assert result.exit_code == 0
+    assert result.message == "No new job rows to process."
+
+
+def test_review_page_round_trip(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    app = ReviewApp(settings)
+    httpd = bind_server(app)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, _headers, body = _request(httpd, "GET", "/")
+        assert status == 200
+        assert b"Add to queue" in body
+        status, _headers, script = _request(httpd, "GET", "/app.js")
+        assert status == 200
+        assert b"ATS keywords" in script
+        status, _headers, added = _request(
+            httpd,
+            "POST",
+            "/api/jobs",
+            {"job_url": "https://jobs.example.com/new", "company": "Northwind", "role": "AE"},
+        )
+        assert status == 201
+        job = json.loads(added)
+        assert job["status"] == "pending"
+        assert job["viewable"] is False
+        status, _headers, detail = _request(httpd, "GET", f"/api/jobs/{job['sheet_row']}")
+        payload = json.loads(detail)
+        assert payload["viewable"] is False
+        assert "fit" not in payload
+        assert "keywords" not in payload
+        status, _headers, rejected = _request(
+            httpd,
+            "POST",
+            "/api/run",
+            {},
+            {"Origin": "https://evil.example"},
+        )
+        assert status == 403
+        assert b"only on this computer" in rejected
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_ready_row_shows_fit_keywords_and_preview(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    monkeypatch.setattr("applyapp.review.validate_public_url", lambda url: url)
+    settings = _settings(tmp_path)
+    output = tmp_path / "output"
+    resume = output / "resume.docx"
+    cover = output / "cover.docx"
+    qa = output / "qa.docx"
+    resume.write_bytes(b"PK\x03\x04resume")
+    cover.write_bytes(b"PK\x03\x04cover")
+    qa.write_bytes(b"PK\x03\x04qa")
+    job = append_job(settings, job_url="https://jobs.example.com/role", company="Northwind", role="Engineer")
+    updated = update_job(
+        settings,
+        job,
+        status="ready_for_review",
+        resume_doc_url=resume.resolve().as_uri(),
+        cover_letter_doc_url=cover.resolve().as_uri(),
+        output_folder_url=output.resolve().as_uri(),
+        error="",
+    )
+    save_record(settings, record_from_state(_state(updated, resume, cover, qa, output), status="ready_for_review"))
+    app = ReviewApp(settings)
+    headers = {"Host": "127.0.0.1"}
+    detail = json.loads(dispatch(app, "GET", "/api/jobs/2", headers, b"").body)
+    assert detail["viewable"] is True
+    assert detail["fit"]["must_have"] == ["Python"]
+    assert detail["fit"]["gaps"] == ["Kubernetes"]
+    assert detail["fit"]["overlap"] == ["Python services"]
+    assert {item["source"] for item in detail["fit"]["omitted"]} == {"resume", "cover"}
+    covered = {item["keyword"]: item["covered"] for item in detail["keywords"]["items"]}
+    assert covered["Python"] is True
+    assert covered["Kubernetes"] is False
+    assert detail["keywords"]["covered"] == 2
+    assert detail["preview"]["resume_blocks"][0]["text"] == "Alex Rivera"
+    assert "QA notes" in detail["preview"]["qa_notes"] or "proofread" in detail["preview"]["qa_notes"]
+    assert detail["banner"]
+    assert detail["pipeline"][-1]["state"] == "done"
+    downloaded = dispatch(app, "GET", "/api/jobs/2/file/resume", headers, b"")
+    assert downloaded.status == 200
+    assert downloaded.body.startswith(b"PK")
+    opened = json.loads(dispatch(app, "POST", "/api/jobs/2/open/resume", {**headers, "Content-Type": "application/json"}, b"{}").body)
+    assert opened["opened"] is False
+    assert opened["download"] == "/api/jobs/2/file/resume"
+
+    outside = tmp_path / "secret.docx"
+    outside.write_bytes(b"PK secret")
+    update_job(settings, updated, resume_doc_url=outside.resolve().as_uri())
+    blocked = dispatch(app, "GET", "/api/jobs/2/file/resume", headers, b"")
+    assert blocked.status == 403
+
+    update_job(settings, updated, resume_doc_url="https://docs.google.com/document/d/abc", status="ready_for_review")
+    remote = dispatch(app, "GET", "/api/jobs/2/file/resume", headers, b"")
+    assert remote.status == 302
+    assert remote.headers["Location"] == "https://docs.google.com/document/d/abc"
+
+    retry_job(settings, 2)
+    hidden = json.loads(dispatch(app, "GET", "/api/jobs/2", headers, b"").body)
+    assert hidden["viewable"] is False
+    assert "fit" not in hidden
+
+
+def test_cross_origin_and_bad_limit_are_refused(tmp_path):
+    app = ReviewApp(_settings(tmp_path))
+    headers = {"Host": "127.0.0.1", "Content-Type": "application/json", "Origin": "https://evil.example"}
+    assert dispatch(app, "POST", "/api/run", headers, b"{}").status == 403
+    local = {"Host": "evil.example"}
+    assert dispatch(app, "GET", "/api/queue", local, b"").status == 403
+    refused = json.loads(
+        dispatch(
+            app,
+            "POST",
+            "/api/run",
+            {"Host": "127.0.0.1", "Content-Type": "application/json"},
+            b'{"limit": 0}',
+        ).body
+    )
+    assert "at least 1" in refused["error"]
+
+
+def _settings(tmp_path, **extra) -> Settings:
+    seeds = tmp_path / "seeds"
+    output = tmp_path / "output"
+    seeds.mkdir(exist_ok=True)
+    output.mkdir(exist_ok=True)
+    values = dict(
+        job_queue="local",
+        document_store="local",
+        local_jobs_path=str(tmp_path / "jobs.xlsx"),
+        local_seed_dir=str(seeds),
+        local_output_dir=str(output),
+        runs_dir=str(tmp_path / "runs"),
+        anthropic_api_key="test-key",
+    )
+    values.update(extra)
+    return Settings(**values)
+
+
+def _allow_public(monkeypatch) -> None:
+    monkeypatch.setattr("applyapp.queue.validate_public_url", lambda url: url.strip())
+
+
+def _state(job, resume, cover, qa, output) -> dict:
+    return {
+        "job": job,
+        "revision_count": 2,
+        "posting_text": "We need Python and Kubernetes.",
+        "posting_title": "Engineer",
+        "analysis": {
+            "company": "Northwind",
+            "role_title": "Engineer",
+            "must_have_skills": ["Python"],
+            "nice_to_have": ["SQL"],
+            "overlap_with_seeds": ["Python services"],
+            "gaps_do_not_fabricate": ["Kubernetes"],
+            "keywords_for_ats": ["Python", "Kubernetes", "Go"],
+            "summary": "A platform role.",
+        },
+        "resume": {"full_text": "Alex Rivera\n\nPython services and Go tools.", "omitted_requirements": ["Kubernetes"]},
+        "cover_letter": {"full_text": "Dear Northwind Team", "omitted_requirements": ["Kubernetes certification"]},
+        "critique": {"resume_pass": False, "cover_letter_pass": True, "grammar_notes": "Clean"},
+        "formatted_resume": {"blocks": [{"kind": "name", "text": "Alex Rivera"}, {"kind": "bullet", "text": "Python services"}]},
+        "formatted_cover_letter": {"blocks": [{"kind": "paragraph", "text": "Dear Northwind Team"}]},
+        "resume_doc_url": resume.resolve().as_uri(),
+        "cover_letter_doc_url": cover.resolve().as_uri(),
+        "output_folder_url": output.resolve().as_uri(),
+        "qa_doc_url": qa.resolve().as_uri(),
+    }
+
+
+def _request(httpd, method, path, body=None, headers=None):
+    url = f"http://127.0.0.1:{httpd.server_address[1]}{path}"
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method=method)
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers, exc.read()

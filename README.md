@@ -4,7 +4,7 @@ Daily human-in-the-loop agent that turns job posting links into ATS-aware resume
 
 A human adds public job URLs to a queue (a Google Sheet, or a local Excel file). At 7:00am, or on demand with `python -m applyapp run`, ApplyApp processes **new and stuck rows**: fetch the posting, compare it to your seeds and Agent Project Docs, write a truthful resume and cover letter, run a critic pass, and save the files for you to proofread and submit. Each model step can use Claude or any OpenAI-compatible API. Finished files are Google Docs, or formatted Word documents in a local folder.
 
-V1 does not auto-submit applications and does not have a web UI.
+V1 does not auto-submit applications. `python -m applyapp ui` opens a local review page on this computer.
 
 ## How the pieces connect
 
@@ -27,6 +27,9 @@ Job Roles (Sheet or Agent Project Docs/Job Roles/jobs.xlsx)
   Google Docs  or  formatted .docx + QA notes
         ▼
   queue status → ready_for_review
+        │
+        ▼
+  review page (queue, fit, keywords, preview)
 ```
 
 | Piece | Role |
@@ -77,6 +80,7 @@ Google is optional. A local folder, a local spreadsheet, and one model key are e
 5. Paste one public job URL into column A of `Agent Project Docs/Job Roles/jobs.xlsx` and leave Status blank.
 6. Run `python -m applyapp doctor`, then `python -m applyapp run --limit 1`.
 7. Proofread the Word files in `~/ApplyApp/output` before you submit anything.
+8. `python -m applyapp ui` opens the review page for the queue, the fit map, keyword coverage, and a preview beside the QA notes.
 
 The sample resume, accomplishments, and Human Writings are a fictional person, Alex Rivera. They are not a real career. The optimization paper and the document design spec ship with the app in full, and a run still uses those packaged copies when Agent Project Docs does not already contain them. `applyapp init` does not copy anyone's private documents into the repo.
 
@@ -166,13 +170,24 @@ Job links must be public `http` or `https` pages. Links to this machine, private
 | `python -m applyapp init` | Create `~/ApplyApp` with example seeds, Agent Project Docs, an empty queue, and a local `.env` |
 | `python -m applyapp run` | Process new and stuck (`processing`) queue rows |
 | `python -m applyapp run --limit 3` | Same, but only the first 3 pending rows |
+| `python -m applyapp ui` | Open the local review page |
 | `python -m applyapp auth` | Google sign-in, when the queue or documents use Google |
 | `python -m applyapp doctor` | Check models, queue, document store, OAuth, LaunchAgent |
 | `pytest` | Polish, queue ingest, local files, model routing, and the run lock (`pip install -e ".[dev]"`) |
 
+## Review page
+
+`python -m applyapp ui` serves a page at `http://127.0.0.1:8765` and opens it in the browser. `--port` changes the port. `--no-browser` leaves the window closed. The page uses the same queue and the same files as a run: a Google Sheet or `jobs.xlsx`, and Google Docs or Word files on this Mac.
+
+Add a public job URL, run the pending rows, and proofread a row once it is `ready_for_review` or `error`. The page shows the queue, how far the row got, the fit map (must-haves, overlap with your seeds, gaps, requirements left out on purpose), which ATS keywords appear in the resume, and the resume and cover letter beside the QA notes. Pending and running rows stay on the list until then.
+
+The page does not submit applications. It listens on this computer only. A run writes a private review record when a row finishes, because the charts need the structured analysis and not only the QA notes file. With local output, that record lives in `.runs` inside `LOCAL_OUTPUT_DIR`. With Drive output, it lives in `~/ApplyApp/runs`. Set `RUNS_DIR` to put it somewhere else. A row that finished before this page existed still shows its file links. Run it again to capture the fit map and keyword coverage.
+
+A packaged desktop window can wrap this page later. macOS is the first machine it is aimed at, including the buttons that open the Word files or Google Docs.
+
 ## V1 out of scope
 
-- HTML UI (later phase)
+- Packaged desktop window (the review page comes first)
 - Submitting the application for you
 - Playwright for JavaScript-only ATS pages. Those rows land in `error`. Paste the description into Posting Text, fill Company and Role, and run the row again.
 - Cloud Scheduler / GCP hosting

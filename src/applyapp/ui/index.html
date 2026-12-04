@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>ApplyApp review</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b365d'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia' font-size='16' fill='%23f4efe6'%3EA%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <p class="eyebrow">ApplyApp</p>
+      <h1>Review</h1>
+    </div>
+    <div class="top-meta">
+      <p id="context"></p>
+      <p id="run-status" aria-live="polite">Nothing is submitted from this page.</p>
+    </div>
+  </header>
+  <div class="shell">
+    <aside class="rail">
+      <form id="add-form">
+        <h2>Add a posting</h2>
+        <label>Job URL
+          <input name="job_url" type="url" required placeholder="https://">
+        </label>
+        <label>Company
+          <input name="company" autocomplete="organization">
+        </label>
+        <label>Role
+          <input name="role">
+        </label>
+        <details>
+          <summary>Paste the description</summary>
+          <label>Posting text
+            <textarea name="posting_text" rows="5" placeholder="When the page cannot be read"></textarea>
+          </label>
+        </details>
+        <button type="submit">Add to queue</button>
+        <p id="add-error" class="form-error" role="alert"></p>
+      </form>
+      <form id="run-form">
+        <button type="submit" id="run-button">Run pending</button>
+        <label class="limit">Limit
+          <input id="limit" name="limit" inputmode="numeric" placeholder="All">
+        </label>
+        <p id="run-error" class="form-error" role="alert"></p>
+      </form>
+      <div id="missing"></div>
+      <nav aria-label="Job queue">
+        <div id="counts"></div>
+        <div id="queue"></div>
+      </nav>
+    </aside>
+    <main id="detail">
+      <p class="empty">Select a row. The fit map, keyword coverage, and preview appear when it is ready for review or the run has errored.</p>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

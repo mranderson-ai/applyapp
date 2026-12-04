@@ -8,6 +8,7 @@ The workbook is created with a header row, frozen panes, and a filter the first
 time it is missing. Cells stay text so Excel does not rewrite URLs.
 """
 
+import threading
 from copy import copy
 from datetime import datetime
 from pathlib import Path
@@ -22,8 +23,12 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from applyapp.config import PROJECT_ROOT, Settings
 from applyapp.google import sheets as gsheets
 from applyapp.models import JobRow
+from applyapp.posting import validate_public_url
 
 QUEUES = ("google", "local")
+# The review page reads the queue while a run writes status cells. One lock keeps
+# a refresh from opening the workbook mid-save. It is not held during model calls.
+_QUEUE_LOCK = threading.Lock()
 LOCAL_HEADERS = [
     "Job Postings",
     "Company",
@@ -41,15 +46,65 @@ LOCAL_HEADERS = [
 
 
 def fetch_pending_jobs(settings: Settings) -> list[JobRow]:
-    if _queue(settings) == "local":
-        return gsheets.jobs_from_grid(_read_local(settings))
-    return gsheets.fetch_pending_jobs(settings)
+    with _QUEUE_LOCK:
+        if _queue(settings) == "local":
+            return gsheets.jobs_from_grid(_read_local(settings))
+        return gsheets.fetch_pending_jobs(settings)
+
+
+def fetch_all_jobs(settings: Settings) -> list[JobRow]:
+    """Ready, failed, running, and pending rows. The review page lists all of them."""
+    with _QUEUE_LOCK:
+        if _queue(settings) == "local":
+            return gsheets.all_jobs_from_grid(_read_local(settings))
+        return gsheets.fetch_all_jobs(settings)
 
 
 def update_job(settings: Settings, job: JobRow, **changes: str) -> JobRow:
-    if _queue(settings) == "local":
-        return _update_local(settings, job, changes)
-    return gsheets.update_job(settings, job, **changes)
+    with _QUEUE_LOCK:
+        if _queue(settings) == "local":
+            return _update_local(settings, job, changes)
+        return gsheets.update_job(settings, job, **changes)
+
+
+def job_by_row(settings: Settings, sheet_row: int) -> JobRow | None:
+    for job in fetch_all_jobs(settings):
+        if job.sheet_row == sheet_row:
+            return job
+    return None
+
+
+def append_job(
+    settings: Settings,
+    *,
+    job_url: str,
+    company: str = "",
+    role: str = "",
+    posting_text: str = "",
+) -> JobRow:
+    """Add one public posting. Company, role, and pasted text are optional."""
+    url = validate_public_url(job_url.strip())
+    company = " ".join(company.split())[:300]
+    role = " ".join(role.split())[:300]
+    posting = posting_text.strip()[: settings.max_posting_chars]
+    with _QUEUE_LOCK:
+        if _queue(settings) == "local":
+            return _append_local(settings, url, company, role, posting)
+        return gsheets.append_sheet_row(
+            settings,
+            job_url=url,
+            company=company,
+            role=role,
+            posting_text=posting,
+        )
+
+
+def retry_job(settings: Settings, sheet_row: int) -> JobRow:
+    """Set Status back to pending and clear Error. File links stay until the next run."""
+    job = job_by_row(settings, sheet_row)
+    if job is None:
+        raise KeyError(sheet_row)
+    return update_job(settings, job, status="pending", error="")
 
 
 def now_iso() -> str:
@@ -133,6 +188,50 @@ def _update_local(settings: Settings, job: JobRow, changes: dict[str, str]) -> J
         _write_text_cell(sheet.cell(row=job.sheet_row, column=col + 1), changes[field])
     workbook.save(path)
     return job.model_copy(update=changes)
+
+
+def _append_local(
+    settings: Settings,
+    job_url: str,
+    company: str,
+    role: str,
+    posting_text: str,
+) -> JobRow:
+    """First empty Job Postings cell, so the preformatted blank rows stay the table."""
+    path = jobs_path(settings)
+    if not path.exists():
+        _create_workbook(path)
+    workbook = load_workbook(path)
+    sheet = workbook.active
+    ensure_worksheet_posting_text(sheet)
+    headers = [_cell_text(sheet.cell(1, col).value) for col in range(1, (sheet.max_column or 1) + 1)]
+    while headers and not headers[-1]:
+        headers.pop()
+    url_col = gsheets.header_index(headers, gsheets.URL_HEADERS)
+    if url_col is None:
+        raise RuntimeError("The queue has no Job Postings column.")
+    target = None
+    for row in range(2, (sheet.max_row or 1) + 2):
+        if not _cell_text(sheet.cell(row, url_col + 1).value):
+            target = row
+            break
+    if target is None:
+        raise RuntimeError("The queue has no empty row.")
+    values = gsheets.blank_row(
+        headers,
+        job_url=job_url,
+        company=company,
+        role=role,
+        posting_text=posting_text,
+    )
+    for index, value in enumerate(values, start=1):
+        if value:
+            _write_text_cell(sheet.cell(target, index), value)
+    workbook.save(path)
+    matches = [job for job in gsheets.all_jobs_from_grid(_read_local(settings)) if job.sheet_row == target]
+    if not matches:
+        raise RuntimeError("The queue did not return the row that was just added.")
+    return matches[0]
 
 
 def _create_workbook(path: Path) -> None:

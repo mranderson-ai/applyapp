@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     local_seed_dir: str = ""
     local_agent_docs_dir: str = ""
     local_output_dir: str = ""
+    # Review records for the local UI. Blank uses `.runs` inside LOCAL_OUTPUT_DIR,
+    # or ~/ApplyApp/runs when finished files live in Drive.
+    runs_dir: str = ""
     google_credentials_path: Path = Field(default=PROJECT_ROOT / "credentials.json")
     google_token_path: Path = Field(default=PROJECT_ROOT / "token.json")
 
