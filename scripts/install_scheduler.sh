@@ -33,4 +33,12 @@ PY
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$DEST"
 launchctl enable "gui/$(id -u)/$LABEL"
-echo "Scheduled ApplyApp for 7:00 local time. This does not wake the Mac. Test with: launchctl kickstart -k gui/$(id -u)/$LABEL"
+
+# 6:59 so the Mac is already awake when the 7:00 job starts.
+# `wake` returns from sleep only. A shut-down Mac stays off.
+# `pmset repeat` replaces any other repeating power schedule.
+echo "Scheduling a 6:59 wake from sleep. A shut-down Mac stays off."
+echo "This replaces any other repeating power schedule."
+sudo pmset repeat wake MTWRFSU 06:59:00
+pmset -g sched
+echo "Scheduled ApplyApp for 7:00 local time. Test with: launchctl kickstart -k gui/$(id -u)/$LABEL"
