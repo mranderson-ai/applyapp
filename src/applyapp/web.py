@@ -17,12 +17,12 @@ import webbrowser
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from applyapp.config import Settings
 from applyapp.errors import redact_secrets
 from applyapp.posting import UnsafeUrlError
-from applyapp.queue import append_job, retry_job
+from applyapp.queue import append_job, mark_applied, requeue_job, retry_job
 from applyapp.review import build_job, build_queue, resolve_target, source_labels
 from applyapp.runner import RunResult, execute_run, missing_runtime
 
@@ -32,6 +32,8 @@ _MAX_FILE = 20_000_000
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _JOB = re.compile(r"^/api/jobs/(\d+)$")
 _JOB_RETRY = re.compile(r"^/api/jobs/(\d+)/retry$")
+_JOB_APPLIED = re.compile(r"^/api/jobs/(\d+)/applied$")
+_JOB_REQUEUE = re.compile(r"^/api/jobs/(\d+)/requeue$")
 _JOB_OPEN = re.compile(r"^/api/jobs/(\d+)/open/(resume|cover|qa|folder)$")
 _JOB_FILE = re.compile(r"^/api/jobs/(\d+)/file/(resume|cover|qa)$")
 _STATIC = {
@@ -65,6 +67,16 @@ class RunSupervisor:
         self._guard = threading.Lock()
         self.running = False
         self.last: dict | None = None
+        self.revision = 0
+        self.changes: list[dict] = []
+
+    def note_status(self, sheet_row: int, status: str) -> None:
+        """Record one row's status change. This does not read the spreadsheet."""
+        with self._guard:
+            self.revision += 1
+            self.changes.append({"revision": self.revision, "sheet_row": int(sheet_row), "status": status})
+            if len(self.changes) > 50:
+                self.changes = self.changes[-50:]
 
     def start(self, settings: Settings, limit: int | None) -> dict:
         with self._guard:
@@ -79,9 +91,20 @@ class RunSupervisor:
         with self._guard:
             return {"running": self.running, "last": self.last}
 
+    def activity(self, since: int) -> dict:
+        """Run progress for the page. No spreadsheet read."""
+        with self._guard:
+            changes = [item for item in self.changes if item["revision"] > since]
+            return {
+                "running": self.running,
+                "revision": self.revision,
+                "last_run": self.last,
+                "changes": changes,
+            }
+
     def _run(self, settings: Settings, limit: int | None) -> None:
         try:
-            result = execute_run(settings, limit=limit)
+            result = execute_run(settings, limit=limit, on_status=self.note_status)
         except Exception as exc:
             logger.exception("Review run failed")
             result = RunResult(exit_code=1, message=redact_secrets(str(exc))[:500])
@@ -91,8 +114,9 @@ class RunSupervisor:
 
 
 class ReviewApp:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, sample: bool = False) -> None:
         self.settings = settings
+        self.sample = sample
         self.supervisor = RunSupervisor()
 
 
@@ -105,9 +129,9 @@ def bind_server(app: ReviewApp, port: int = 0) -> ReviewServer:
     return ReviewServer(("127.0.0.1", port), handler_for(app))
 
 
-def serve(settings: Settings, *, port: int = 8765, open_browser: bool = True) -> int:
+def serve(settings: Settings, *, port: int = 8765, open_browser: bool = True, sample: bool = False) -> int:
     """Block until Ctrl+C. Prints the local URL. Returns a process exit code."""
-    app = ReviewApp(settings)
+    app = ReviewApp(settings, sample=sample)
     try:
         httpd = bind_server(app, port)
     except OSError as exc:
@@ -118,6 +142,8 @@ def serve(settings: Settings, *, port: int = 8765, open_browser: bool = True) ->
     queue_label, store_label = source_labels(settings)
     print(queue_label)
     print(store_label)
+    if sample:
+        print("Sample jobs only. Your queue is not open.")
     print(f"Review page: {url}")
     print("Nothing is submitted from this page. Ctrl+C stops it.")
     if open_browser:
@@ -207,6 +233,8 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         return _static(path[1:])
     if method == "GET" and path == "/api/queue":
         return _json(200, _queue_payload(app))
+    if method == "GET" and path == "/api/activity":
+        return _json(200, app.supervisor.activity(_since(target)))
     match = _JOB.fullmatch(path)
     if method == "GET" and match:
         return _json(200, build_job(app.settings, int(match.group(1))))
@@ -227,9 +255,19 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
             return _json(201, build_job(app.settings, job.sheet_row)["job"])
         if path == "/api/run":
             return _start_run(app, payload)
+        if path == "/api/jobs/bulk":
+            return _json(200, _bulk(app, payload))
         match = _JOB_RETRY.fullmatch(path)
         if match:
             retry_job(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_APPLIED.fullmatch(path)
+        if match:
+            mark_applied(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_REQUEUE.fullmatch(path)
+        if match:
+            requeue_job(app.settings, int(match.group(1)))
             return _json(200, build_job(app.settings, int(match.group(1))))
         match = _JOB_OPEN.fullmatch(path)
         if match:
@@ -238,15 +276,63 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
 
 
 def _queue_payload(app: ReviewApp) -> dict:
-    payload = build_queue(app.settings)
+    try:
+        payload = build_queue(app.settings)
+    except Exception as exc:
+        logger.exception("Could not read the queue")
+        queue_label, store_label = source_labels(app.settings)
+        payload = {
+            "queue": app.settings.job_queue.strip().lower() or "google",
+            "document_store": app.settings.document_store.strip().lower() or "google",
+            "queue_label": queue_label,
+            "store_label": store_label,
+            "jobs": [],
+            "error": redact_secrets(str(exc))[:500] or "The queue could not be read.",
+        }
     status = app.supervisor.status()
     payload["running"] = status["running"]
     payload["last_run"] = status["last"]
     payload["missing"] = missing_runtime(app.settings)
+    payload["sample"] = app.sample
     return payload
 
 
+def _bulk(app: ReviewApp, payload: dict) -> dict:
+    action = str(payload.get("action") or "")
+    if action not in {"requeue", "applied"}:
+        raise ValueError("Choose return to queue or mark applied.")
+    rows = payload.get("sheet_rows")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Choose at least one job.")
+    if len(rows) > 100:
+        raise ValueError("Choose 100 jobs or fewer.")
+    updated = []
+    errors = []
+    seen: set[int] = set()
+    for raw in rows:
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            errors.append({"sheet_row": None, "error": "That row number is not valid."})
+            continue
+        if raw in seen:
+            continue
+        seen.add(raw)
+        try:
+            if action == "requeue":
+                requeue_job(app.settings, raw)
+            else:
+                mark_applied(app.settings, raw)
+        except KeyError:
+            errors.append({"sheet_row": raw, "error": "That row is not in the queue."})
+        except ValueError as exc:
+            errors.append({"sheet_row": raw, "error": str(exc)})
+        else:
+            updated.append(build_job(app.settings, raw)["job"])
+    return {"updated": updated, "errors": errors}
+
+
 def _start_run(app: ReviewApp, payload: dict) -> HTTPResponse:
+    if app.sample:
+        return _error(400, "This is a sample queue. Set up ApplyApp, then run python -m applyapp ui for your own jobs.")
     missing = missing_runtime(app.settings)
     if missing:
         response = _error(400, "ApplyApp is not ready to run.")
@@ -367,6 +453,15 @@ def _object(body: bytes) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Send a JSON object.")
     return payload
+
+
+def _since(target: str) -> int:
+    raw = (parse_qs(urlparse(target).query).get("since") or ["0"])[0]
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return value if value > 0 else 0
 
 
 def _limit(payload: dict) -> int | None:

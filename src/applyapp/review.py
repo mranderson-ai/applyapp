@@ -16,8 +16,9 @@ from applyapp.config import Settings
 from applyapp.coverage import keyword_coverage
 from applyapp.models import JobRow
 from applyapp.posting import validate_public_url
-from applyapp.queue import fetch_all_jobs, job_by_row, jobs_path
-from applyapp.runs import load_record
+from applyapp.google.sheets import cell_is_applied
+from applyapp.queue import fetch_all_jobs, job_by_row, jobs_path, section_for
+from applyapp.runs import record_for_job
 
 VIEWABLE = {"ready_for_review", "error"}
 _STAGES = (
@@ -64,7 +65,7 @@ def build_queue(settings: Settings) -> dict:
     for job in fetch_all_jobs(settings):
         status = display_status(job.status)
         record = _matching_record(settings, job) if status in VIEWABLE else None
-        jobs.append(_summary(job, status=status, has_record=record is not None))
+        jobs.append(_summary(job, status=status, has_record=record is not None, record=record))
     return {
         "queue": settings.job_queue.strip().lower() or "google",
         "document_store": settings.document_store.strip().lower() or "google",
@@ -157,7 +158,7 @@ def resolve_target(settings: Settings, sheet_row: int, which: str) -> Target:
     return Target(kind="file", value=str(path), filename=path.name)
 
 
-def _summary(job: JobRow, *, status: str, has_record: bool) -> dict:
+def _summary(job: JobRow, *, status: str, has_record: bool, record: dict | None = None) -> dict:
     return {
         "sheet_row": job.sheet_row,
         "job_url": job.job_url,
@@ -171,14 +172,15 @@ def _summary(job: JobRow, *, status: str, has_record: bool) -> dict:
         "cover_letter_doc_url": job.cover_letter_doc_url,
         "viewable": status in VIEWABLE,
         "has_record": has_record,
+        "applied": cell_is_applied(job.applied) or status == "applied",
+        "section": section_for(job),
+        "keywords": _keyword_brief(record) if record else None,
+        "fit": _fit_brief(record) if record else None,
     }
 
 
 def _matching_record(settings: Settings, job: JobRow) -> dict | None:
-    record = load_record(settings, job.sheet_row)
-    if not record or record.get("job_url") != job.job_url:
-        return None
-    return record
+    return record_for_job(settings, job)
 
 
 def _mapping(value: object) -> dict:
@@ -228,6 +230,28 @@ def _keywords(record: dict) -> dict:
     items = keyword_coverage(_string_list(analysis.get("keywords_for_ats")), str(record.get("resume_text") or ""))
     covered = sum(1 for item in items if item["covered"])
     return {"items": items, "covered": covered, "total": len(items)}
+
+
+def _keyword_brief(record: dict) -> dict | None:
+    data = _keywords(record)
+    if not data["total"]:
+        return None
+    return {
+        "covered": data["covered"],
+        "total": data["total"],
+        "sample": [str(item["keyword"]) for item in data["items"][:4]],
+    }
+
+
+def _fit_brief(record: dict) -> dict | None:
+    fit = _fit(record)
+    if not (fit["overlap"] or fit["gaps"] or fit["omitted"] or fit["must_have"]):
+        return None
+    return {
+        "overlap": len(fit["overlap"]),
+        "gaps": len(fit["gaps"]),
+        "omitted": len(fit["omitted"]),
+    }
 
 
 def _pipeline(record: dict, status: str) -> list[dict[str, str]]:

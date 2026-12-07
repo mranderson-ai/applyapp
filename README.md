@@ -46,10 +46,10 @@ Job Roles (Sheet or Agent Project Docs/Job Roles/jobs.xlsx)
 
 The Google Sheet and `jobs.xlsx` use the same headers. Row 1 is created if the file is empty. A local workbook also freezes that header and gives Status a dropdown.
 
-| Job Postings | Company | Role | Posting Text | Organization | Level | Resume | Cover Letter | Status | Error | Output | Processed |
+| Job Postings | Company | Role | Posting Text | Organization | Level | Resume | Cover Letter | Status | Error | Output | Processed | Applied |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
-You only have to fill Job Postings with a URL when the page can be read. Company and Role are optional in that case; ApplyApp fills them from the posting when it can. When the page is JavaScript-only, paste the full description into Posting Text and fill Company and Role yourself. Company is the employer. Role is the official title, copied exactly. Those two cells are what the resume and cover letter use for that row. Status blank, `pending`, or `processing` (a crashed run) means “process this.” After a run: `ready_for_review` or `error` with the real exception in the Error column. Resume and Cover Letter receive the file links. Set a row back to `pending` to retry.
+You only have to fill Job Postings with a URL when the page can be read. Company and Role are optional in that case; ApplyApp fills them from the posting when it can. When the page is JavaScript-only, paste the full description into Posting Text and fill Company and Role yourself. Company is the employer. Role is the official title, copied exactly. Those two cells are what the resume and cover letter use for that row. Status blank, `pending`, or `processing` (a crashed run) means “process this.” After a run: `ready_for_review` or `error` with the real exception in the Error column. Resume and Cover Letter receive the file links. Set a row back to `pending` to retry. Applied is your own record that you submitted it: `Yes` after you send it, `No` or `TBD` before that. ApplyApp does not write Applied during a run.
 
 ## Seeds and Agent Project Docs
 
@@ -127,7 +127,7 @@ That installs a macOS LaunchAgent for 7:00 local time and asks for your password
 
 `DOCUMENT_STORE=google` reads the Drive seed folder and the Agent Project Docs folder, and writes Google Docs. `DOCUMENT_STORE=local` reads `LOCAL_SEED_DIR` and `LOCAL_AGENT_DOCS_DIR`, and writes formatted `.docx` files into `LOCAL_OUTPUT_DIR` (Calibri, navy, 0.75 in margins, the same block styles as the Docs). File names and folder layout still decide each file's role.
 
-`JOB_QUEUE=google` is the Sheet, which is the Job Roles queue. `JOB_QUEUE=local` is `Agent Project Docs/Job Roles/jobs.xlsx` (`LOCAL_JOBS_PATH`) with the same columns: Job Postings, Company, Role, Posting Text, Organization, Level, Resume, Cover Letter, Status, Error, Output, Processed. The header row is frozen and Status is a dropdown. Put a URL in Job Postings and leave Status blank. When a page cannot be read, paste the description into Posting Text and fill Company and Role. `jobs.xlsx` stays out of git. Google sign-in is skipped only when both the queue and the document store are local.
+`JOB_QUEUE=google` is the Sheet, which is the Job Roles queue. `JOB_QUEUE=local` is `Agent Project Docs/Job Roles/jobs.xlsx` (`LOCAL_JOBS_PATH`) with the same columns: Job Postings, Company, Role, Posting Text, Organization, Level, Resume, Cover Letter, Status, Error, Output, Processed, Applied. The header row is frozen and Status is a dropdown. Put a URL in Job Postings and leave Status blank. When a page cannot be read, paste the description into Posting Text and fill Company and Role. `jobs.xlsx` stays out of git. Google sign-in is skipped only when both the queue and the document store are local.
 
 ## Models
 
@@ -170,7 +170,8 @@ Job links must be public `http` or `https` pages. Links to this machine, private
 | `python -m applyapp init` | Create `~/ApplyApp` with example seeds, Agent Project Docs, an empty queue, and a local `.env` |
 | `python -m applyapp run` | Process new and stuck (`processing`) queue rows |
 | `python -m applyapp run --limit 3` | Same, but only the first 3 pending rows |
-| `python -m applyapp ui` | Open the local review page |
+| `python -m applyapp ui` | Open the local review page. With no setup yet, this opens sample jobs |
+| `python -m applyapp ui --demo` | Open sample jobs even when your own queue is already set up |
 | `python -m applyapp auth` | Google sign-in, when the queue or documents use Google |
 | `python -m applyapp doctor` | Check models, queue, document store, OAuth, LaunchAgent |
 | `pytest` | Polish, queue ingest, local files, model routing, and the run lock (`pip install -e ".[dev]"`) |
@@ -179,7 +180,15 @@ Job links must be public `http` or `https` pages. Links to this machine, private
 
 `python -m applyapp ui` serves a page at `http://127.0.0.1:8765` and opens it in the browser. `--port` changes the port. `--no-browser` leaves the window closed. The page uses the same queue and the same files as a run: a Google Sheet or `jobs.xlsx`, and Google Docs or Word files on this Mac.
 
-Add a public job URL, run the pending rows, and proofread a row once it is `ready_for_review` or `error`. The page shows the queue, how far the row got, the fit map (must-haves, overlap with your seeds, gaps, requirements left out on purpose), which ATS keywords appear in the resume, and the resume and cover letter beside the QA notes. Pending and running rows stay on the list until then.
+The left menu lists Queue, Completed, and Applied. The add-a-posting form stays on that sidebar and still writes the queue. Choosing a menu item lists those jobs in the pane on the right: the posting link, company, role, keyword coverage, and fit. Filter that list by company, role, or errors. Check the rows you want, then return them to the queue or mark them applied. Click a row, not the checkbox or the link, to proofread that job: how far it got, the fit map (must-haves, overlap with your seeds, gaps, requirements left out on purpose), which ATS keywords appear in the resume, and the resume and cover letter beside the QA notes.
+
+Queue lists pending and running rows. Completed lists rows that are `ready_for_review` or `error` and are not applied. Applied lists rows whose Applied cell is `Yes`.
+
+Mark applied writes `Yes` in the Applied column after you submit that application yourself. Return to queue clears Status, the resume and cover letter links, and Applied, so the row is waiting to run again. A completed job that is ready for review or failed also has Mark pending and run again later beside the title. That sets Status back to pending and clears Error, and leaves the resume and cover letter links until the next run. Applied rows do not get that button. Return to queue is what clears Applied. A sheet that has no Applied column gets one the first time you mark a row. Pending and running rows stay on Queue until the run finishes.
+
+Refresh reads the queue once. While a run is going, the page watches that run and reads the queue again only when a row is ready or has failed, so a Google Sheet is not reread every few seconds. The saved review stays with the posting URL, so it still opens after rows are inserted above that job.
+
+`python -m applyapp ui --demo` opens fictional sample jobs and does not read your Sheet or `jobs.xlsx`. The same sample opens when ApplyApp is not set up yet, so the page can be previewed before `applyapp init`. After init, `python -m applyapp ui` opens your own queue.
 
 The page does not submit applications. It listens on this computer only. A run writes a private review record when a row finishes, because the charts need the structured analysis and not only the QA notes file. With local output, that record lives in `.runs` inside `LOCAL_OUTPUT_DIR`. With Drive output, it lives in `~/ApplyApp/runs`. Set `RUNS_DIR` to put it somewhere else. A row that finished before this page existed still shows its file links. Run it again to capture the fit map and keyword coverage.
 

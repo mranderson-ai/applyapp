@@ -4,12 +4,13 @@ import urllib.error
 import urllib.request
 
 import pytest
+from openpyxl import Workbook, load_workbook
 
 from applyapp.config import Settings
 from applyapp.coverage import keyword_coverage
 from applyapp.posting import UnsafeUrlError
-from applyapp.queue import append_job, fetch_all_jobs, retry_job, update_job
-from applyapp.review import build_job
+from applyapp.queue import append_job, fetch_all_jobs, mark_applied, requeue_job, retry_job, update_job
+from applyapp.review import build_job, build_queue
 from applyapp.runner import execute_run, process_jobs
 from applyapp.runs import load_record, record_from_state, save_record
 from applyapp.web import ReviewApp, bind_server, dispatch
@@ -107,6 +108,85 @@ def test_process_jobs_saves_a_record_and_keeps_the_error(tmp_path, monkeypatch):
     assert rows[3].status == "error"
 
 
+def test_completed_rows_can_be_marked_applied_and_returned(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    pending = append_job(settings, job_url="https://jobs.example.com/wait", company="Contoso", role="Analyst")
+    ready = append_job(settings, job_url="https://jobs.example.com/done", company="Northwind", role="Engineer")
+    update_job(
+        settings,
+        ready,
+        status="ready_for_review",
+        resume_doc_url="file:///tmp/resume.docx",
+        cover_letter_doc_url="file:///tmp/cover.docx",
+        error="old",
+        applied="TBD",
+    )
+    listed = {job["sheet_row"]: job for job in build_queue(settings)["jobs"]}
+    assert listed[pending.sheet_row]["section"] == "queue"
+    assert listed[pending.sheet_row]["keywords"] is None
+    assert listed[ready.sheet_row]["section"] == "completed"
+    assert listed[ready.sheet_row]["applied"] is False
+    assert listed[ready.sheet_row]["fit"] is None
+
+    app = ReviewApp(settings)
+    headers = {"Host": "127.0.0.1", "Content-Type": "application/json"}
+    too_soon = dispatch(app, "POST", f"/api/jobs/{pending.sheet_row}/applied", headers, b"{}")
+    assert too_soon.status == 400
+    still_queued = dispatch(app, "POST", f"/api/jobs/{pending.sheet_row}/requeue", headers, b"{}")
+    assert still_queued.status == 400
+
+    applied = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/applied", headers, b"{}").body)
+    assert applied["job"]["applied"] is True
+    assert applied["job"]["section"] == "applied"
+    assert applied["job"]["resume_doc_url"] == "file:///tmp/resume.docx"
+    saved = load_workbook(tmp_path / "jobs.xlsx")
+    assert saved.active.cell(ready.sheet_row, 13).value == "Yes"
+
+    returned = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/requeue", headers, b"{}").body)
+    assert returned["job"]["section"] == "queue"
+    assert returned["job"]["status"] == "pending"
+    assert returned["job"]["applied"] is False
+    assert returned["job"]["resume_doc_url"] == ""
+    assert returned["job"]["cover_letter_doc_url"] == ""
+    assert returned["viewable"] is False
+    sheet = load_workbook(tmp_path / "jobs.xlsx").active
+    assert sheet.cell(ready.sheet_row, 9).value in ("", None)
+    assert sheet.cell(ready.sheet_row, 7).value in ("", None)
+    assert sheet.cell(ready.sheet_row, 8).value in ("", None)
+    assert sheet.cell(ready.sheet_row, 13).value in ("", None)
+    assert sheet.cell(ready.sheet_row, 10).value in ("", None)
+
+
+def test_mark_applied_adds_the_column_when_the_sheet_has_none(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    path = tmp_path / "jobs.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Job Postings", "Company", "Role", "Status", "Resume", "Cover Letter"])
+    sheet.append(["https://jobs.example.com/a", "Northwind", "Engineer", "ready_for_review", "file:///tmp/resume.docx", ""])
+    workbook.save(path)
+    settings = _settings(tmp_path)
+    marked = mark_applied(settings, 2)
+    assert marked.applied == "Yes"
+    saved = load_workbook(path).active
+    headers = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
+    headers = [header for header in headers if header]
+    assert "Posting Text" in headers
+    assert headers[-1] == "Applied"
+    applied_col = headers.index("Applied") + 1
+    resume_col = headers.index("Resume") + 1
+    status_col = headers.index("Status") + 1
+    assert saved.cell(2, applied_col).value == "Yes"
+    again = requeue_job(settings, 2)
+    assert again.status == ""
+    assert again.resume_doc_url == ""
+    cleared = load_workbook(path).active
+    assert cleared.cell(2, applied_col).value in ("", None)
+    assert cleared.cell(2, resume_col).value in ("", None)
+    assert cleared.cell(2, status_col).value in ("", None)
+
+
 def test_execute_run_stops_when_setup_is_incomplete(tmp_path):
     settings = _settings(tmp_path, anthropic_api_key="", local_seed_dir="", local_output_dir="")
     result = execute_run(settings)
@@ -132,9 +212,16 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         status, _headers, body = _request(httpd, "GET", "/")
         assert status == 200
         assert b"Add to queue" in body
+        assert b"menu-completed" in body
+        assert b"menu-applied" in body
         status, _headers, script = _request(httpd, "GET", "/app.js")
         assert status == 200
+        assert b"Errors only" in script
         assert b"ATS keywords" in script
+        assert b"Mark applied" in script
+        assert b"Return to queue" in script
+        assert b"Mark pending and run again later" in script
+        assert b"Refresh" in body
         status, _headers, added = _request(
             httpd,
             "POST",
@@ -202,6 +289,11 @@ def test_ready_row_shows_fit_keywords_and_preview(tmp_path, monkeypatch):
     assert "QA notes" in detail["preview"]["qa_notes"] or "proofread" in detail["preview"]["qa_notes"]
     assert detail["banner"]
     assert detail["pipeline"][-1]["state"] == "done"
+    listed = build_queue(settings)["jobs"][0]
+    assert listed["keywords"]["covered"] == 2
+    assert listed["keywords"]["total"] == 3
+    assert "Python" in listed["keywords"]["sample"]
+    assert listed["fit"] == {"overlap": 1, "gaps": 1, "omitted": 2}
     downloaded = dispatch(app, "GET", "/api/jobs/2/file/resume", headers, b"")
     assert downloaded.status == 200
     assert downloaded.body.startswith(b"PK")
@@ -224,6 +316,141 @@ def test_ready_row_shows_fit_keywords_and_preview(tmp_path, monkeypatch):
     hidden = json.loads(dispatch(app, "GET", "/api/jobs/2", headers, b"").body)
     assert hidden["viewable"] is False
     assert "fit" not in hidden
+
+
+def test_bulk_requeue_and_applied(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    ready = append_job(settings, job_url="https://jobs.example.com/one", company="Northwind", role="Engineer")
+    failed = append_job(settings, job_url="https://jobs.example.com/two", company="Contoso", role="Analyst")
+    update_job(settings, ready, status="ready_for_review")
+    update_job(settings, failed, status="error", error="boom")
+    app = ReviewApp(settings)
+    headers = {"Host": "127.0.0.1", "Content-Type": "application/json"}
+    result = json.loads(
+        dispatch(
+            app,
+            "POST",
+            "/api/jobs/bulk",
+            headers,
+            json.dumps({"action": "applied", "sheet_rows": [ready.sheet_row, failed.sheet_row, ready.sheet_row]}).encode(),
+        ).body
+    )
+    sections = {item["sheet_row"]: item["section"] for item in result["updated"]}
+    assert sections == {ready.sheet_row: "applied", failed.sheet_row: "applied"}
+    assert result["errors"] == []
+    returned = json.loads(
+        dispatch(
+            app,
+            "POST",
+            "/api/jobs/bulk",
+            headers,
+            json.dumps({"action": "requeue", "sheet_rows": [ready.sheet_row, 99]}).encode(),
+        ).body
+    )
+    assert returned["updated"][0]["section"] == "queue"
+    assert returned["updated"][0]["status"] == "pending"
+    assert returned["errors"][0]["sheet_row"] == 99
+
+
+def test_sample_queue_covers_every_section():
+    from applyapp.sample import sample_settings
+
+    settings = sample_settings()
+    jobs = build_queue(settings)["jobs"]
+    assert {job["section"] for job in jobs} == {"queue", "completed", "applied"}
+    ready = next(job for job in jobs if job["company"] == "Northwind")
+    assert ready["keywords"]["covered"] == 1
+    assert ready["fit"]["gaps"] == 1
+    detail = build_job(settings, ready["sheet_row"])
+    assert detail["preview"]["resume_blocks"][0]["text"] == "Alex Rivera"
+
+
+def test_review_follows_the_posting_when_the_row_moves(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    monkeypatch.setattr("applyapp.review.validate_public_url", lambda url: url)
+    settings = _settings(tmp_path)
+    output = tmp_path / "output"
+    resume = output / "resume.docx"
+    cover = output / "cover.docx"
+    qa = output / "qa.docx"
+    job = append_job(settings, job_url="https://jobs.example.com/role", company="Northwind", role="Engineer")
+    updated = update_job(settings, job, status="ready_for_review")
+    record = record_from_state(_state(updated, resume, cover, qa, output), status="ready_for_review")
+    record["sheet_row"] = 9
+    record["processed_at"] = "2026-12-07T12:00:00Z"
+    save_record(settings, record)
+    older = dict(record)
+    older["sheet_row"] = 4
+    older["processed_at"] = "2020-01-01T00:00:00Z"
+    older["analysis"] = dict(record["analysis"])
+    older["analysis"]["must_have_skills"] = ["COBOL"]
+    save_record(settings, older)
+    detail = build_job(settings, updated.sheet_row)
+    assert detail["viewable"] is True
+    assert detail["fit"]["must_have"] == ["Python"]
+    assert load_record(settings, updated.sheet_row) is None
+
+
+def test_activity_reports_status_without_reading_the_queue(tmp_path, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise AssertionError("activity read the queue")
+
+    monkeypatch.setattr("applyapp.review.fetch_all_jobs", boom)
+    monkeypatch.setattr("applyapp.queue.fetch_all_jobs", boom)
+    app = ReviewApp(_settings(tmp_path))
+    app.supervisor.note_status(4, "processing")
+    app.supervisor.note_status(4, "ready_for_review")
+    headers = {"Host": "127.0.0.1"}
+    first = json.loads(dispatch(app, "GET", "/api/activity?since=0", headers, b"").body)
+    assert first["running"] is False
+    assert [item["status"] for item in first["changes"]] == ["processing", "ready_for_review"]
+    second = json.loads(dispatch(app, "GET", "/api/activity?since=2", headers, b"").body)
+    assert second["changes"] == []
+    junk = json.loads(dispatch(app, "GET", "/api/activity?since=nope", headers, b"").body)
+    assert len(junk["changes"]) == 2
+
+
+def test_process_jobs_reports_each_status_change(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    append_job(settings, job_url="https://jobs.example.com/ok", company="Northwind", role="Engineer")
+    notes = []
+
+    class Graph:
+        def stream(self, state, stream_mode="values"):
+            yield {**state, "job": state["job"].model_copy(update={"status": "ready_for_review"})}
+
+    process_jobs(settings, Graph(), on_status=lambda row, status: notes.append((row, status)))
+    assert notes == [(2, "processing"), (2, "ready_for_review")]
+
+
+def test_queue_read_failure_is_explained(tmp_path, monkeypatch):
+    def boom(_settings):
+        raise RuntimeError("credentials.json is missing")
+
+    monkeypatch.setattr("applyapp.review.fetch_all_jobs", boom)
+    body = json.loads(dispatch(ReviewApp(_settings(tmp_path)), "GET", "/api/queue", {"Host": "127.0.0.1"}, b"").body)
+    assert body["jobs"] == []
+    assert "credentials.json" in body["error"]
+
+
+def test_ui_without_setup_opens_sample_jobs(monkeypatch, tmp_path):
+    monkeypatch.setattr("applyapp.cli.PROJECT_ROOT", tmp_path)
+    seen = {}
+
+    def fake_serve(settings, *, port, open_browser, sample=False):
+        seen["sample"] = sample
+        seen["queue"] = settings.job_queue
+        seen["port"] = port
+        seen["browser"] = open_browser
+        return 0
+
+    monkeypatch.setattr("applyapp.cli.serve", fake_serve)
+    from applyapp.cli import main
+
+    assert main(["ui", "--no-browser"]) == 0
+    assert seen == {"sample": True, "queue": "local", "port": 8765, "browser": False}
 
 
 def test_cross_origin_and_bad_limit_are_refused(tmp_path):

@@ -42,7 +42,24 @@ LOCAL_HEADERS = [
     "Error",
     "Output",
     "Processed",
+    "Applied",
 ]
+
+
+def row_section(status: str) -> str:
+    """Queue holds rows still to run. Everything else is completed work."""
+    text = (status or "").strip().lower()
+    if text in {"", "pending", "processing"}:
+        return "queue"
+    return "completed"
+
+
+def section_for(job: JobRow) -> str:
+    """Applied is its own list, even when Status is still ready for review."""
+    status = (job.status or "").strip().lower()
+    if gsheets.cell_is_applied(job.applied) or status == "applied":
+        return "applied"
+    return row_section(status)
 
 
 def fetch_pending_jobs(settings: Settings) -> list[JobRow]:
@@ -105,6 +122,39 @@ def retry_job(settings: Settings, sheet_row: int) -> JobRow:
     if job is None:
         raise KeyError(sheet_row)
     return update_job(settings, job, status="pending", error="")
+
+
+def mark_applied(settings: Settings, sheet_row: int) -> JobRow:
+    """Write Yes in the Applied column. The page never submits the application."""
+    job = job_by_row(settings, sheet_row)
+    if job is None:
+        raise KeyError(sheet_row)
+    if row_section(job.status) != "completed":
+        raise ValueError("Mark a completed row as applied.")
+    if job.applied_col is None:
+        _ensure_applied_column(settings)
+        job = job_by_row(settings, sheet_row)
+        if job is None or job.applied_col is None:
+            raise RuntimeError("The queue has no Applied column.")
+    return update_job(settings, job, applied=gsheets.APPLIED_MARK)
+
+
+def requeue_job(settings: Settings, sheet_row: int) -> JobRow:
+    """Clear Status, the file links, and Applied so the row can run again."""
+    job = job_by_row(settings, sheet_row)
+    if job is None:
+        raise KeyError(sheet_row)
+    if row_section(job.status) != "completed":
+        raise ValueError("That row is already in the queue.")
+    return update_job(
+        settings,
+        job,
+        status="",
+        error="",
+        resume_doc_url="",
+        cover_letter_doc_url="",
+        applied="",
+    )
 
 
 def now_iso() -> str:
@@ -242,7 +292,7 @@ def _create_workbook(path: Path) -> None:
     sheet.title = "Jobs"
     header_font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
     header_fill = PatternFill("solid", fgColor="1A2B44")
-    widths = [52, 22, 28, 48, 22, 16, 46, 46, 22, 40, 46, 22]
+    widths = [52, 22, 28, 48, 22, 16, 46, 46, 22, 40, 46, 22, 14]
     for index, header in enumerate(LOCAL_HEADERS, start=1):
         cell = sheet.cell(1, index, header)
         cell.font = header_font
@@ -275,6 +325,7 @@ def _create_workbook(path: Path) -> None:
     validation.errorTitle = "Status"
     validation.add(f"{status_col}2:{status_col}200")
     sheet.add_data_validation(validation)
+    _add_applied_validation(sheet, LOCAL_HEADERS.index("Applied") + 1)
     for row in range(2, 201):
         for col in range(1, len(LOCAL_HEADERS) + 1):
             sheet.cell(row, col).number_format = "@"
@@ -366,6 +417,56 @@ def _write_posting_text_header(sheet, column: int) -> None:
     cell.comment = Comment(gsheets.POSTING_TEXT_NOTE, "ApplyApp", width=280, height=80)
     for row in range(2, max(sheet.max_row or 1, 2) + 1):
         sheet.cell(row, column).number_format = "@"
+
+
+def _ensure_applied_column(settings: Settings) -> int:
+    """0-based Applied column. Adds the header when this workbook does not have one."""
+    if _queue(settings) != "local":
+        return gsheets.ensure_applied_column(settings)
+    with _QUEUE_LOCK:
+        return _ensure_local_applied(settings)
+
+
+def _ensure_local_applied(settings: Settings) -> int:
+    path = jobs_path(settings)
+    if not path.exists():
+        _create_workbook(path)
+    workbook = load_workbook(path)
+    sheet = workbook.active
+    headers = [_cell_text(sheet.cell(1, col).value) for col in range(1, (sheet.max_column or 1) + 1)]
+    while headers and not headers[-1]:
+        headers.pop()
+    existing = gsheets.header_index(headers, gsheets.APPLIED_HEADERS)
+    if existing is not None:
+        return existing
+    column = len(headers) + 1
+    _write_applied_header(sheet, column)
+    _add_applied_validation(sheet, column)
+    workbook.save(path)
+    return column - 1
+
+
+def _write_applied_header(sheet, column: int) -> None:
+    source = sheet.cell(1, column - 1) if column > 1 else None
+    cell = sheet.cell(1, column, gsheets.APPLIED_HEADER)
+    if source is not None and source.has_style:
+        cell.font = copy(source.font)
+        cell.fill = copy(source.fill)
+        cell.alignment = copy(source.alignment)
+        cell.border = copy(source.border)
+    cell.comment = Comment(gsheets.APPLIED_NOTE, "ApplyApp", width=240, height=48)
+    sheet.column_dimensions[get_column_letter(column)].width = 14
+    for row in range(2, max(sheet.max_row or 1, 2) + 1):
+        sheet.cell(row, column).number_format = "@"
+
+
+def _add_applied_validation(sheet, column: int) -> None:
+    letter = get_column_letter(column)
+    validation = DataValidation(type="list", formula1='"TBD,Yes,No"', allow_blank=True)
+    validation.error = "Use TBD, Yes, or No."
+    validation.errorTitle = "Applied"
+    validation.add(f"{letter}2:{letter}200")
+    sheet.add_data_validation(validation)
 
 
 def _write_text_cell(cell, value: str) -> None:
