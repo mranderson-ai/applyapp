@@ -4,7 +4,7 @@ Daily human-in-the-loop agent that turns job posting links into ATS-aware resume
 
 A human adds public job URLs to a queue (a Google Sheet, or a local Excel file). At 7:00am, or on demand with `python -m applyapp run`, ApplyApp processes **new and stuck rows**: fetch the posting, compare it to your seeds and Agent Project Docs, write a truthful resume and cover letter, run a critic pass, and save the files for you to proofread and submit. Each model step can use Claude or any OpenAI-compatible API. Finished files are Google Docs, or formatted Word documents in a local folder.
 
-V1 does not auto-submit applications. `python -m applyapp ui` opens a local review page on this computer.
+V1 does not submit applications. `python -m applyapp ui` opens a review page on this computer. The left menu is Queue, Completed, and Applied. You proofread the resume and cover letter there, then mark the job applied yourself.
 
 ## How the pieces connect
 
@@ -26,10 +26,15 @@ Job Roles (Sheet or Agent Project Docs/Job Roles/jobs.xlsx)
         ▼
   Google Docs  or  formatted .docx + QA notes
         ▼
-  queue status → ready_for_review
+  queue status → ready_for_review or error
         │
         ▼
-  review page (queue, fit, keywords, preview)
+  review page on this computer
+    Queue · Completed · Applied
+    fit map, ATS keywords, preview
+        │
+        ▼
+  you submit, then mark Applied
 ```
 
 | Piece | Role |
@@ -40,6 +45,7 @@ Job Roles (Sheet or Agent Project Docs/Job Roles/jobs.xlsx)
 | LangGraph | Fixed pipeline, not a free-form chat agent. |
 | Models | Analyze, resume, cover letter, format, and critique. Each step can use Claude or an OpenAI-compatible API. |
 | Output folder | HITL proofread + submit. Google Docs, or formatted Word files in a local folder. |
+| Review page | Queue, Completed, and Applied. Fit map, keyword coverage, and a preview. Nothing is submitted from the page. |
 | launchd | 7:00am local time on this Mac. |
 
 ## Queue columns
@@ -49,7 +55,7 @@ The Google Sheet and `jobs.xlsx` use the same headers. Row 1 is created if the f
 | Job Postings | Company | Role | Posting Text | Organization | Level | Resume | Cover Letter | Status | Error | Output | Processed | Applied |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
-You only have to fill Job Postings with a URL when the page can be read. Company and Role are optional in that case; ApplyApp fills them from the posting when it can. When the page is JavaScript-only, paste the full description into Posting Text and fill Company and Role yourself. Company is the employer. Role is the official title, copied exactly. Those two cells are what the resume and cover letter use for that row. Status blank, `pending`, or `processing` (a crashed run) means “process this.” After a run: `ready_for_review` or `error` with the real exception in the Error column. Resume and Cover Letter receive the file links. Set a row back to `pending` to retry. Applied is your own record that you submitted it: `Yes` after you send it, `No` or `TBD` before that. ApplyApp does not write Applied during a run.
+You only have to fill Job Postings with a URL when the page can be read. Company and Role are optional in that case; ApplyApp fills them from the posting when it can. When the page is JavaScript-only, paste the full description into Posting Text and fill Company and Role yourself. Company is the employer. Role is the official title, copied exactly. Those two cells are what the resume and cover letter use for that row. Status blank, `pending`, or `processing` (a crashed run) means “process this.” After a run: `ready_for_review` or `error` with the real exception in the Error column. Resume and Cover Letter receive the file links. On the review page, Mark pending and run again later sets a finished or failed row back to `pending` and clears Error. Return to queue also clears the file links and Applied. Applied is your own record that you submitted it: `Yes` after you send it, `No` or `TBD` before that. A status of `applied` counts the same way. ApplyApp does not write Applied during a run.
 
 ## Seeds and Agent Project Docs
 
@@ -80,7 +86,7 @@ Google is optional. A local folder, a local spreadsheet, and one model key are e
 5. Paste one public job URL into column A of `Agent Project Docs/Job Roles/jobs.xlsx` and leave Status blank.
 6. Run `python -m applyapp doctor`, then `python -m applyapp run --limit 1`.
 7. Proofread the Word files in `~/ApplyApp/output` before you submit anything.
-8. `python -m applyapp ui` opens the review page for the queue, the fit map, keyword coverage, and a preview beside the QA notes.
+8. `python -m applyapp ui` opens the review page: Queue, Completed, and Applied, then the fit map, keyword coverage, and a preview beside the QA notes. The same command opens sample jobs when ApplyApp is not set up yet. `python -m applyapp ui --demo` opens those samples even after setup, and does not read your Sheet or `jobs.xlsx`.
 
 The sample resume, accomplishments, and Human Writings are a fictional person, Alex Rivera. They are not a real career. The optimization paper and the document design spec ship with the app in full, and a run still uses those packaged copies when Agent Project Docs does not already contain them. `applyapp init` does not copy anyone's private documents into the repo.
 
@@ -121,7 +127,7 @@ chmod +x scripts/install_scheduler.sh
 ./scripts/install_scheduler.sh
 ```
 
-That installs a macOS LaunchAgent for 7:00 local time and asks for your password once, to schedule a 6:59 wake. If the Mac is asleep, it wakes so the 7:00 job can start. If the Mac is shut down, it stays off. You need to be logged in. The installer replaces any other repeating power schedule. Logs go to `logs/daily.log`. Run the installer again after pulling this change. Cloud Scheduler can wait until this is running reliably on the Mac.
+That installs a macOS LaunchAgent for 7:00 local time and asks for your password once, to schedule a 6:59 wake. If the Mac is asleep, it wakes so the 7:00 job can start. If the Mac is shut down, it stays off. You need to be logged in. The installer replaces any other repeating power schedule. Logs go to `logs/daily.log`. Cloud Scheduler can wait until this is running reliably on the Mac.
 
 ## Document location
 
@@ -170,11 +176,13 @@ Job links must be public `http` or `https` pages. Links to this machine, private
 | `python -m applyapp init` | Create `~/ApplyApp` with example seeds, Agent Project Docs, an empty queue, and a local `.env` |
 | `python -m applyapp run` | Process new and stuck (`processing`) queue rows |
 | `python -m applyapp run --limit 3` | Same, but only the first 3 pending rows |
-| `python -m applyapp ui` | Open the local review page. With no setup yet, this opens sample jobs |
+| `python -m applyapp ui` | Open the local review page. With no setup yet, this opens sample jobs. `--port` changes 8765. `--no-browser` leaves the window closed. |
 | `python -m applyapp ui --demo` | Open sample jobs even when your own queue is already set up |
 | `python -m applyapp auth` | Google sign-in, when the queue or documents use Google |
 | `python -m applyapp doctor` | Check models, queue, document store, OAuth, LaunchAgent |
 | `pytest` | Polish, queue ingest, local files, model routing, and the run lock (`pip install -e ".[dev]"`) |
+
+Inside the virtualenv, the command is `python`. If that name is missing, use `python3`.
 
 ## Review page
 
@@ -182,7 +190,7 @@ Job links must be public `http` or `https` pages. Links to this machine, private
 
 The left menu lists Queue, Completed, and Applied. The add-a-posting form stays on that sidebar and still writes the queue. Choosing a menu item lists those jobs in the pane on the right: the posting link, company, role, keyword coverage, and fit. Filter that list by company, role, or errors. Check the rows you want, then return them to the queue or mark them applied. Click a row, not the checkbox or the link, to proofread that job: how far it got, the fit map (must-haves, overlap with your seeds, gaps, requirements left out on purpose), which ATS keywords appear in the resume, and the resume and cover letter beside the QA notes.
 
-Queue lists pending and running rows. Completed lists rows that are `ready_for_review` or `error` and are not applied. Applied lists rows whose Applied cell is `Yes`.
+Queue lists pending and running rows. Completed lists rows that are `ready_for_review` or `error` and are not applied. Applied lists rows whose Applied cell is `Yes`, and rows whose Status is `applied`.
 
 Mark applied writes `Yes` in the Applied column after you submit that application yourself. Return to queue clears Status, the resume and cover letter links, and Applied, so the row is waiting to run again. A completed job that is ready for review or failed also has Mark pending and run again later beside the title. That sets Status back to pending and clears Error, and leaves the resume and cover letter links until the next run. Applied rows do not get that button. Return to queue is what clears Applied. A sheet that has no Applied column gets one the first time you mark a row. Pending and running rows stay on Queue until the run finishes.
 
