@@ -54,6 +54,14 @@ def row_section(status: str) -> str:
     return "completed"
 
 
+def section_for(job: JobRow) -> str:
+    """Applied is its own list, even when Status is still ready for review."""
+    status = (job.status or "").strip().lower()
+    if gsheets.cell_is_applied(job.applied) or status == "applied":
+        return "applied"
+    return row_section(status)
+
+
 def fetch_pending_jobs(settings: Settings) -> list[JobRow]:
     with _QUEUE_LOCK:
         if _queue(settings) == "local":

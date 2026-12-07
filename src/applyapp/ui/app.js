@@ -15,18 +15,23 @@ const state = {
   detailToken: 0,
   detailStamp: "",
   detailRow: null,
+  queueError: "",
+  sample: false,
+  filters: { company: "", role: "", errorsOnly: false },
+  checked: new Set(),
 };
 
 document.getElementById("add-form").addEventListener("submit", onAdd);
 document.getElementById("run-form").addEventListener("submit", onRun);
 document.getElementById("menu-queue").addEventListener("click", () => showSection("queue"));
 document.getElementById("menu-completed").addEventListener("click", () => showSection("completed"));
+document.getElementById("menu-applied").addEventListener("click", () => showSection("applied"));
 window.addEventListener("hashchange", applyHash);
 
 refresh();
 
 function readHash() {
-  const match = /^#(?:(queue|completed)(?:\/(\d+))?|(\d+))$/.exec(location.hash);
+  const match = /^#(?:(queue|completed|applied)(?:\/(\d+))?|(\d+))$/.exec(location.hash);
   if (!match) return { section: null, row: null };
   if (match[3]) return { section: null, row: Number(match[3]) };
   return { section: match[1], row: match[2] ? Number(match[2]) : null };
@@ -39,35 +44,33 @@ function writeHash() {
 
 function showSection(section) {
   state.section = section;
-  const selected = state.jobs.find((job) => job.sheet_row === state.selected);
-  if (!selected || selected.section !== section) {
-    state.selected = null;
-    state.detailStamp = "";
-    state.detailReady = false;
-    renderEmpty();
-  }
+  state.selected = null;
+  state.detailStamp = "";
+  state.detailReady = false;
+  state.detailRow = null;
+  state.checked.clear();
   writeHash();
   renderMenu();
-  renderQueue();
+  renderList();
 }
 
 function applyHash() {
   const hashed = readHash();
   if (hashed.section) state.section = hashed.section;
-  if (hashed.row && hashed.row !== state.selected) {
+  if (hashed.row) {
     const job = state.jobs.find((item) => item.sheet_row === hashed.row);
     if (job) state.section = job.section;
-    selectRow(hashed.row);
+    if (hashed.row !== state.selected) selectRow(hashed.row);
     return;
   }
-  if (!hashed.row && state.selected) {
+  if (state.selected) {
     state.selected = null;
     state.detailStamp = "";
     state.detailReady = false;
-    renderEmpty();
+    state.detailRow = null;
   }
   renderMenu();
-  renderQueue();
+  renderList();
 }
 
 async function onAdd(event) {
@@ -141,7 +144,6 @@ async function refresh() {
     }
     renderChrome(data);
     renderMenu();
-    renderQueue();
     if (!state.selected && hashed.row && state.jobs.some((job) => job.sheet_row === hashed.row)) {
       selectRow(hashed.row);
     }
@@ -149,9 +151,11 @@ async function refresh() {
     if (state.selected && !selected) {
       state.selected = null;
       state.detailStamp = "";
-      renderEmpty();
+      renderList();
     } else if (selected && stamp(selected) !== state.detailStamp) {
       loadDetail(selected.sheet_row);
+    } else if (!state.selected) {
+      renderList();
     }
     schedule(data.running ? 1500 : 5000);
   } catch (err) {
@@ -165,11 +169,11 @@ function stamp(job) {
 }
 
 function renderMenu() {
-  const counts = { queue: 0, completed: 0 };
+  const counts = { queue: 0, completed: 0, applied: 0 };
   state.jobs.forEach((job) => {
     if (counts[job.section] !== undefined) counts[job.section] += 1;
   });
-  ["queue", "completed"].forEach((section) => {
+  ["queue", "completed", "applied"].forEach((section) => {
     const button = document.getElementById(`menu-${section}`);
     document.getElementById(`count-${section}`).textContent = String(counts[section]);
     const selected = state.section === section;
@@ -178,21 +182,24 @@ function renderMenu() {
     else button.removeAttribute("aria-current");
   });
   document.getElementById("run-form").hidden = state.section !== "queue";
-  document.getElementById("job-nav").setAttribute("aria-label", state.section === "queue" ? "Job queue" : "Completed jobs");
 }
 
 function renderChrome(data) {
+  state.queueError = data.error || "";
+  state.sample = Boolean(data.sample);
   document.getElementById("context").textContent = `${data.queue_label}  ·  ${data.store_label}`;
   const status = document.getElementById("run-status");
   if (data.running) {
     status.textContent = "Running pending rows. A row shows its review once it is ready, or if it errors.";
+  } else if (data.sample) {
+    status.textContent = "Sample jobs. Your queue is not open. Nothing is submitted from this page.";
   } else if (data.last_run && data.last_run.message) {
     status.textContent = data.last_run.message;
   } else {
     status.textContent = "Nothing is submitted from this page.";
   }
   const button = document.getElementById("run-button");
-  button.disabled = Boolean(data.running) || (data.missing || []).length > 0;
+  button.disabled = Boolean(data.running) || Boolean(data.sample) || (data.missing || []).length > 0;
   button.textContent = data.running ? "Running" : "Run pending";
   const missing = document.getElementById("missing");
   missing.replaceChildren();
@@ -204,68 +211,228 @@ function renderChrome(data) {
   }
 }
 
-function renderQueue() {
-  const visible = state.jobs.filter((job) => job.section === state.section);
-  const counts = { pending: 0, processing: 0, ready_for_review: 0, error: 0, applied: 0 };
-  visible.forEach((job) => {
-    if (job.applied) counts.applied += 1;
-    else if (counts[job.status] !== undefined) counts[job.status] += 1;
-  });
-  const box = document.getElementById("counts");
-  box.replaceChildren();
-  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  if (total) {
-    const meter = el("div", {
-      class: "meter",
-      role: "img",
-      "aria-label": `${counts.pending} pending, ${counts.processing} running, ${counts.ready_for_review} ready, ${counts.error} error, ${counts.applied} applied`,
-    });
-    Object.keys(counts).forEach((key) => {
-      if (!counts[key]) return;
-      const seg = el("span", { class: `seg ${key}` });
-      seg.style.flex = String(counts[key]);
-      meter.append(seg);
-    });
-    const legend = el("ul", { class: "legend" });
-    [
-      ["pending", "Pending"],
-      ["processing", "Running"],
-      ["ready_for_review", "Ready"],
-      ["error", "Error"],
-      ["applied", "Applied"],
-    ].forEach(([key, label]) => {
-      if (!counts[key]) return;
-      const item = el("li", {}, [`${counts[key]} ${label}`]);
-      const dot = el("i", { class: `seg ${key}` });
-      item.prepend(dot);
-      legend.append(item);
-    });
-    box.append(meter, legend);
+function renderList() {
+  const main = document.getElementById("detail");
+  if (main.dataset.view !== "list" || !document.getElementById("job-rows")) {
+    main.dataset.view = "list";
+    main.replaceChildren(listShell());
+    bindList();
   }
-  const queue = document.getElementById("queue");
-  queue.replaceChildren();
+  paintRows();
+}
+
+function showList() {
+  state.selected = null;
+  state.detailStamp = "";
+  state.detailReady = false;
+  state.detailRow = null;
+  writeHash();
+  renderMenu();
+  renderList();
+}
+
+function listShell() {
+  const wrap = el("div", { class: "job-list" });
+  const head = el("div", { class: "list-head" });
+  head.append(el("h2", { id: "list-title" }, ["Queue"]));
+  const filters = el("div", { class: "filters" });
+  filters.append(filterField("Company", "filter-company", state.filters.company));
+  filters.append(filterField("Role", "filter-role", state.filters.role));
+  const errors = el("label", { class: "check-filter" });
+  const errorsBox = el("input", { id: "filter-errors", type: "checkbox" });
+  errorsBox.checked = state.filters.errorsOnly;
+  errors.append(errorsBox, document.createTextNode("Errors only"));
+  filters.append(errors);
+  head.append(filters);
+  const bulk = el("div", { class: "bulk" });
+  bulk.append(
+    el("button", { type: "button", id: "bulk-requeue", class: "quiet" }, ["Return to queue"]),
+    el("button", { type: "button", id: "bulk-applied", class: "text-button" }, ["Mark applied"]),
+    el("p", { id: "bulk-note", class: "muted" }, [""]),
+  );
+  const error = el("p", { id: "list-error", class: "banner error", role: "alert" });
+  error.hidden = true;
+  const tableWrap = el("div", { id: "table-wrap", class: "table-wrap" });
+  const table = el("table", { class: "job-table" });
+  const headRow = el("tr");
+  const checkHead = el("th", { class: "check-col" });
+  checkHead.append(el("input", { id: "select-all", type: "checkbox", "aria-label": "Select all visible jobs" }));
+  headRow.append(
+    checkHead,
+    el("th", {}, ["Posting"]),
+    el("th", {}, ["Company"]),
+    el("th", {}, ["Role"]),
+    el("th", {}, ["Keywords"]),
+    el("th", {}, ["Fit"]),
+  );
+  table.append(el("thead", {}, [headRow]), el("tbody", { id: "job-rows" }));
+  tableWrap.append(table);
+  wrap.append(head, bulk, error, el("p", { id: "list-empty", class: "empty" }), tableWrap);
+  return wrap;
+}
+
+function filterField(label, id, value) {
+  const field = el("label", {}, [label]);
+  field.append(el("input", { id, type: "search", value: value || "" }));
+  return field;
+}
+
+function bindList() {
+  document.getElementById("filter-company").addEventListener("input", (event) => {
+    state.filters.company = event.target.value;
+    paintRows();
+  });
+  document.getElementById("filter-role").addEventListener("input", (event) => {
+    state.filters.role = event.target.value;
+    paintRows();
+  });
+  document.getElementById("filter-errors").addEventListener("change", (event) => {
+    state.filters.errorsOnly = event.target.checked;
+    paintRows();
+  });
+  document.getElementById("select-all").addEventListener("change", (event) => {
+    visibleJobs().forEach((job) => {
+      if (event.target.checked) state.checked.add(job.sheet_row);
+      else state.checked.delete(job.sheet_row);
+    });
+    paintRows();
+  });
+  document.getElementById("bulk-requeue").addEventListener("click", () => bulkAction("requeue"));
+  document.getElementById("bulk-applied").addEventListener("click", () => bulkAction("applied"));
+}
+
+function visibleJobs() {
+  const company = state.filters.company.trim().toLowerCase();
+  const role = state.filters.role.trim().toLowerCase();
+  return state.jobs.filter((job) => {
+    if (job.section !== state.section) return false;
+    if (company && !(job.company || "").toLowerCase().includes(company)) return false;
+    if (role && !(job.role || "").toLowerCase().includes(role)) return false;
+    if (state.filters.errorsOnly && job.status !== "error" && !(job.error || "").trim()) return false;
+    return true;
+  });
+}
+
+function paintRows() {
+  const tbody = document.getElementById("job-rows");
+  if (!tbody) return;
+  const visible = visibleJobs();
+  const visibleIds = new Set(visible.map((job) => job.sheet_row));
+  state.checked.forEach((row) => {
+    if (!visibleIds.has(row)) state.checked.delete(row);
+  });
+  tbody.replaceChildren();
+  const empty = document.getElementById("list-empty");
+  const wrap = document.getElementById("table-wrap");
+  const hasJobs = state.jobs.some((job) => job.section === state.section);
   if (!visible.length) {
-    const empty = state.section === "completed"
-      ? "No completed jobs yet. Finished rows show up here."
-      : "No jobs in the queue. Paste a public posting URL.";
-    queue.append(el("p", { class: "muted" }, [empty]));
-    return;
+    wrap.hidden = true;
+    empty.hidden = false;
+    empty.textContent = emptyListMessage(hasJobs);
+  } else {
+    wrap.hidden = false;
+    empty.hidden = true;
+    visible.forEach((job) => tbody.append(jobLine(job)));
   }
-  visible.forEach((job) => {
-    const button = el("button", { type: "button", class: "queue-item", "data-row": String(job.sheet_row) });
-    if (job.sheet_row === state.selected) {
-      button.classList.add("is-selected");
-      button.setAttribute("aria-current", "true");
-    }
-    const [pillClass, pillLabel] = pillFor(job);
-    button.append(
-      el("span", { class: `pill ${pillClass}` }, [pillLabel]),
-      el("strong", {}, [jobTitle(job)]),
-      el("small", {}, [job.job_url]),
-    );
-    button.addEventListener("click", () => selectRow(job.sheet_row));
-    queue.append(button);
+  const all = document.getElementById("select-all");
+  const selected = visible.filter((job) => state.checked.has(job.sheet_row)).length;
+  all.checked = visible.length > 0 && selected === visible.length;
+  all.indeterminate = selected > 0 && selected < visible.length;
+  all.disabled = visible.length === 0;
+  const none = state.checked.size === 0;
+  document.getElementById("bulk-requeue").disabled = none;
+  document.getElementById("bulk-applied").disabled = none;
+  document.getElementById("list-title").textContent = { queue: "Queue", completed: "Completed", applied: "Applied" }[state.section] || "Queue";
+  const banner = document.getElementById("list-error");
+  banner.hidden = !state.queueError;
+  banner.textContent = state.queueError;
+}
+
+function emptyListMessage(hasJobs) {
+  if (hasJobs) return "No jobs match these filters.";
+  if (state.section === "completed") return "No completed jobs yet. Finished rows show up here.";
+  if (state.section === "applied") return "No applied jobs yet. Mark a completed row after you submit it yourself.";
+  return "No jobs in the queue. Paste a public posting URL.";
+}
+
+function jobLine(job) {
+  const row = el("tr");
+  const checkCell = el("td", { class: "check-col" });
+  const box = el("input", { type: "checkbox", "aria-label": `Select ${jobTitle(job)}` });
+  box.checked = state.checked.has(job.sheet_row);
+  box.addEventListener("click", (event) => event.stopPropagation());
+  box.addEventListener("change", () => {
+    if (box.checked) state.checked.add(job.sheet_row);
+    else state.checked.delete(job.sheet_row);
+    paintRows();
   });
+  checkCell.append(box);
+  const [pillClass, pillLabel] = pillFor(job);
+  const company = el("td");
+  company.append(el("span", { class: `pill ${pillClass}` }, [pillLabel]));
+  company.append(document.createTextNode(job.company ? ` ${job.company}` : " —"));
+  if (job.error) company.append(el("span", { class: "cell-sub" }, [job.error]));
+  row.append(checkCell, postingCell(job), company, el("td", {}, [job.role || "—"]), el("td", {}, [keywordLine(job)]), el("td", {}, [fitLine(job)]));
+  row.addEventListener("click", () => selectRow(job.sheet_row));
+  return row;
+}
+
+function postingCell(job) {
+  const cell = el("td", { class: "posting" });
+  const href = safeHttp(job.job_url);
+  if (!href) {
+    cell.append(document.createTextNode(job.job_url || "—"));
+    return cell;
+  }
+  const link = el("a", { href, target: "_blank", rel: "noopener noreferrer" }, [linkLabel(job.job_url)]);
+  link.addEventListener("click", (event) => event.stopPropagation());
+  cell.append(link);
+  return cell;
+}
+
+function keywordLine(job) {
+  const keywords = job.keywords;
+  if (!keywords || !keywords.total) return "—";
+  const sample = (keywords.sample || []).join(", ");
+  const score = `${keywords.covered} of ${keywords.total}`;
+  return sample ? `${score} · ${sample}` : score;
+}
+
+function fitLine(job) {
+  const fit = job.fit;
+  if (!fit) return "—";
+  return `${fit.overlap} overlap · ${fit.gaps} gaps · ${fit.omitted} left out`;
+}
+
+async function bulkAction(action) {
+  const rows = [...state.checked];
+  const note = document.getElementById("bulk-note");
+  if (!rows.length) return;
+  if (action === "requeue") {
+    const count = rows.length;
+    const noun = count === 1 ? "job" : "jobs";
+    const ok = window.confirm(`Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, and Applied.`);
+    if (!ok) return;
+  }
+  document.getElementById("bulk-requeue").disabled = true;
+  document.getElementById("bulk-applied").disabled = true;
+  try {
+    const result = await api("/api/jobs/bulk", {
+      method: "POST",
+      body: JSON.stringify({ action, sheet_rows: rows }),
+    });
+    state.checked.clear();
+    await refresh();
+    const box = document.getElementById("bulk-note");
+    if (!box) return;
+    const errors = result.errors || [];
+    if (errors.length) box.textContent = errors.map((item) => `Row ${item.sheet_row}: ${item.error}`).join(" ");
+    else if (action === "applied") box.textContent = "Marked applied. Those rows are now under Applied.";
+    else box.textContent = "Returned to the queue.";
+  } catch (err) {
+    if (note) note.textContent = err.message;
+    paintRows();
+  }
 }
 
 function jobTitle(job) {
@@ -276,6 +443,16 @@ function jobTitle(job) {
 function hostOf(url) {
   try {
     return new URL(url).hostname;
+  } catch (err) {
+    return url;
+  }
+}
+
+function linkLabel(url) {
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname.replace(/\/$/, "");
+    return path && path !== "/" ? `${parsed.hostname}${path}` : parsed.hostname;
   } catch (err) {
     return url;
   }
@@ -292,15 +469,7 @@ function selectRow(sheetRow) {
   state.selected = sheetRow;
   writeHash();
   renderMenu();
-  renderQueue();
   loadDetail(sheetRow);
-}
-
-function renderEmpty() {
-  const message = state.section === "completed"
-    ? "Select a completed row to proofread it, mark it applied, or return it to the queue."
-    : "Select a queued row. The fit map, keyword coverage, and preview appear when it is ready for review or the run has errored.";
-  document.getElementById("detail").replaceChildren(el("p", { class: "empty" }, [message]));
 }
 
 function loadDetail(sheetRow) {
@@ -312,6 +481,7 @@ function loadDetail(sheetRow) {
   state.detailReady = false;
   const token = ++state.detailToken;
   const main = document.getElementById("detail");
+  main.dataset.view = "detail";
   main.replaceChildren(el("p", { class: "muted" }, ["Loading"]));
   api(`/api/jobs/${sheetRow}`)
     .then((data) => {
@@ -328,7 +498,11 @@ function loadDetail(sheetRow) {
 
 function renderDetail(data) {
   const main = document.getElementById("detail");
+  main.dataset.view = "detail";
   main.replaceChildren();
+  const back = el("button", { type: "button", class: "quiet back" }, ["Back to list"]);
+  back.addEventListener("click", showList);
+  main.append(back);
   const job = data.job;
   const company = data.company || job.company;
   const role = data.role || job.role;
@@ -357,7 +531,7 @@ function renderDetail(data) {
   }
   main.append(head);
   if (data.viewable) main.append(fileBar(job.sheet_row, data.files || {}));
-  if (job.section === "completed") main.append(actionBar(job));
+  if (job.section === "completed" || job.section === "applied") main.append(actionBar(job));
   if (data.error) main.append(el("p", { class: "banner error", role: "alert" }, [data.error]));
   if (data.banner) main.append(el("p", { class: "banner", role: "status" }, [data.banner]));
   if (data.note) main.append(el("p", { class: "note" }, [data.note]));
@@ -520,7 +694,7 @@ function itemList(items) {
     const text = typeof item === "string" ? item : item.text;
     const li = el("li", {}, [text]);
     if (item && item.source) {
-      li.append(el("span", { class: "source" }, [item.source === "cover" ? "Cover letter" : "Resume"]));
+      li.append(el("span", { class: "source" }, [item.source === "cover" ? " Cover letter" : " Resume"]));
     }
     list.append(li);
   });
@@ -645,7 +819,15 @@ function localTime(value) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZoneName: "short" });
+  try {
+    const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+    const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
+      .formatToParts(date)
+      .find((part) => part.type === "timeZoneName");
+    return zone && zone.value ? `${when} ${zone.value}` : when;
+  } catch (err) {
+    return value;
+  }
 }
 
 async function api(path, options) {

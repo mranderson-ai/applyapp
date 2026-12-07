@@ -93,8 +93,9 @@ class RunSupervisor:
 
 
 class ReviewApp:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, sample: bool = False) -> None:
         self.settings = settings
+        self.sample = sample
         self.supervisor = RunSupervisor()
 
 
@@ -107,9 +108,9 @@ def bind_server(app: ReviewApp, port: int = 0) -> ReviewServer:
     return ReviewServer(("127.0.0.1", port), handler_for(app))
 
 
-def serve(settings: Settings, *, port: int = 8765, open_browser: bool = True) -> int:
+def serve(settings: Settings, *, port: int = 8765, open_browser: bool = True, sample: bool = False) -> int:
     """Block until Ctrl+C. Prints the local URL. Returns a process exit code."""
-    app = ReviewApp(settings)
+    app = ReviewApp(settings, sample=sample)
     try:
         httpd = bind_server(app, port)
     except OSError as exc:
@@ -120,6 +121,8 @@ def serve(settings: Settings, *, port: int = 8765, open_browser: bool = True) ->
     queue_label, store_label = source_labels(settings)
     print(queue_label)
     print(store_label)
+    if sample:
+        print("Sample jobs only. Your queue is not open.")
     print(f"Review page: {url}")
     print("Nothing is submitted from this page. Ctrl+C stops it.")
     if open_browser:
@@ -229,6 +232,8 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
             return _json(201, build_job(app.settings, job.sheet_row)["job"])
         if path == "/api/run":
             return _start_run(app, payload)
+        if path == "/api/jobs/bulk":
+            return _json(200, _bulk(app, payload))
         match = _JOB_RETRY.fullmatch(path)
         if match:
             retry_job(app.settings, int(match.group(1)))
@@ -248,15 +253,63 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
 
 
 def _queue_payload(app: ReviewApp) -> dict:
-    payload = build_queue(app.settings)
+    try:
+        payload = build_queue(app.settings)
+    except Exception as exc:
+        logger.exception("Could not read the queue")
+        queue_label, store_label = source_labels(app.settings)
+        payload = {
+            "queue": app.settings.job_queue.strip().lower() or "google",
+            "document_store": app.settings.document_store.strip().lower() or "google",
+            "queue_label": queue_label,
+            "store_label": store_label,
+            "jobs": [],
+            "error": redact_secrets(str(exc))[:500] or "The queue could not be read.",
+        }
     status = app.supervisor.status()
     payload["running"] = status["running"]
     payload["last_run"] = status["last"]
     payload["missing"] = missing_runtime(app.settings)
+    payload["sample"] = app.sample
     return payload
 
 
+def _bulk(app: ReviewApp, payload: dict) -> dict:
+    action = str(payload.get("action") or "")
+    if action not in {"requeue", "applied"}:
+        raise ValueError("Choose return to queue or mark applied.")
+    rows = payload.get("sheet_rows")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Choose at least one job.")
+    if len(rows) > 100:
+        raise ValueError("Choose 100 jobs or fewer.")
+    updated = []
+    errors = []
+    seen: set[int] = set()
+    for raw in rows:
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            errors.append({"sheet_row": None, "error": "That row number is not valid."})
+            continue
+        if raw in seen:
+            continue
+        seen.add(raw)
+        try:
+            if action == "requeue":
+                requeue_job(app.settings, raw)
+            else:
+                mark_applied(app.settings, raw)
+        except KeyError:
+            errors.append({"sheet_row": raw, "error": "That row is not in the queue."})
+        except ValueError as exc:
+            errors.append({"sheet_row": raw, "error": str(exc)})
+        else:
+            updated.append(build_job(app.settings, raw)["job"])
+    return {"updated": updated, "errors": errors}
+
+
 def _start_run(app: ReviewApp, payload: dict) -> HTTPResponse:
+    if app.sample:
+        return _error(400, "This is a sample queue. Set up ApplyApp, then run python -m applyapp ui for your own jobs.")
     missing = missing_runtime(app.settings)
     if missing:
         response = _error(400, "ApplyApp is not ready to run.")

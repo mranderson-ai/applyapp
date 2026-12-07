@@ -170,7 +170,8 @@ Job links must be public `http` or `https` pages. Links to this machine, private
 | `python -m applyapp init` | Create `~/ApplyApp` with example seeds, Agent Project Docs, an empty queue, and a local `.env` |
 | `python -m applyapp run` | Process new and stuck (`processing`) queue rows |
 | `python -m applyapp run --limit 3` | Same, but only the first 3 pending rows |
-| `python -m applyapp ui` | Open the local review page |
+| `python -m applyapp ui` | Open the local review page. With no setup yet, this opens sample jobs |
+| `python -m applyapp ui --demo` | Open sample jobs even when your own queue is already set up |
 | `python -m applyapp auth` | Google sign-in, when the queue or documents use Google |
 | `python -m applyapp doctor` | Check models, queue, document store, OAuth, LaunchAgent |
 | `pytest` | Polish, queue ingest, local files, model routing, and the run lock (`pip install -e ".[dev]"`) |
@@ -179,9 +180,13 @@ Job links must be public `http` or `https` pages. Links to this machine, private
 
 `python -m applyapp ui` serves a page at `http://127.0.0.1:8765` and opens it in the browser. `--port` changes the port. `--no-browser` leaves the window closed. The page uses the same queue and the same files as a run: a Google Sheet or `jobs.xlsx`, and Google Docs or Word files on this Mac.
 
-The left menu lists Queue and Completed. The add-a-posting form stays on that sidebar and still writes the queue. Queue lists pending and running rows. Completed lists rows that are `ready_for_review` or `error`. Open a completed row to proofread it: how far it got, the fit map (must-haves, overlap with your seeds, gaps, requirements left out on purpose), which ATS keywords appear in the resume, and the resume and cover letter beside the QA notes.
+The left menu lists Queue, Completed, and Applied. The add-a-posting form stays on that sidebar and still writes the queue. Choosing a menu item lists those jobs in the pane on the right: the posting link, company, role, keyword coverage, and fit. Filter that list by company, role, or errors. Check the rows you want, then return them to the queue or mark them applied. Click a row, not the checkbox or the link, to proofread that job: how far it got, the fit map (must-haves, overlap with your seeds, gaps, requirements left out on purpose), which ATS keywords appear in the resume, and the resume and cover letter beside the QA notes.
+
+Queue lists pending and running rows. Completed lists rows that are `ready_for_review` or `error` and are not applied. Applied lists rows whose Applied cell is `Yes`.
 
 Mark applied writes `Yes` in the Applied column after you submit that application yourself. Return to queue clears Status, the resume and cover letter links, and Applied, so the row is waiting to run again. A sheet that has no Applied column gets one the first time you mark a row. Pending and running rows stay on Queue until the run finishes.
+
+`python -m applyapp ui --demo` opens fictional sample jobs and does not read your Sheet or `jobs.xlsx`. The same sample opens when ApplyApp is not set up yet, so the page can be previewed before `applyapp init`. After init, `python -m applyapp ui` opens your own queue.
 
 The page does not submit applications. It listens on this computer only. A run writes a private review record when a row finishes, because the charts need the structured analysis and not only the QA notes file. With local output, that record lives in `.runs` inside `LOCAL_OUTPUT_DIR`. With Drive output, it lives in `~/ApplyApp/runs`. Set `RUNS_DIR` to put it somewhere else. A row that finished before this page existed still shows its file links. Run it again to capture the fit map and keyword coverage.
 

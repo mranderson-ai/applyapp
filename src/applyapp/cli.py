@@ -21,7 +21,8 @@ from applyapp.queue import needs_google, queue_checks
 from applyapp.errors import redact_secrets
 from applyapp.google.auth import credentials, token_health
 from applyapp.runner import execute_run, model_checks
-from applyapp.setup_home import ensure_configured, init_home
+from applyapp.sample import sample_settings
+from applyapp.setup_home import ensure_configured, init_home, needs_interview
 from applyapp.web import serve
 
 logger = logging.getLogger("applyapp")
@@ -45,6 +46,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-browser",
         action="store_true",
         help="Serve the page without opening a browser",
+    )
+    ui.add_argument(
+        "--demo",
+        action="store_true",
+        help="Open a sample queue instead of the Sheet or jobs.xlsx",
     )
     run = sub.add_parser("run", help="Process new queue rows (Sheet or local xlsx)")
     run.add_argument(
@@ -78,7 +84,11 @@ def main(argv: list[str] | None = None) -> int:
         for line in init_home(args.home, env_file=args.env_file):
             print(line)
         return 0
-    if args.command in {"run", "doctor", "ui"} and not ensure_configured():
+    if args.command == "ui":
+        if args.port < 1 or args.port > 65535:
+            parser.error("--port must be between 1 and 65535")
+        return _open_ui(args)
+    if args.command in {"run", "doctor"} and not ensure_configured():
         return 1
     settings = get_settings()
 
@@ -88,15 +98,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "doctor":
         return _doctor(settings)
-    if args.command == "ui":
-        if args.port < 1 or args.port > 65535:
-            parser.error("--port must be between 1 and 65535")
-        return serve(settings, port=args.port, open_browser=not args.no_browser)
     if args.command == "run":
         if args.limit is not None and args.limit < 1:
             parser.error("--limit must be at least 1")
         return execute_run(settings, limit=args.limit).exit_code
     return 1
+
+
+def _open_ui(args: argparse.Namespace) -> int:
+    """Serve the review page. An unfinished setup opens sample jobs instead of exiting."""
+    sample = bool(args.demo) or needs_interview(PROJECT_ROOT / ".env")
+    if sample:
+        if args.demo:
+            print("Opening a sample queue. Your Sheet and jobs.xlsx are not used.")
+        else:
+            print("ApplyApp is not set up, so this opens a sample queue. Your files are not used.")
+            print("Run `python -m applyapp init` once. After that, `python -m applyapp ui` opens your own queue.")
+        settings = sample_settings()
+    else:
+        settings = get_settings()
+    return serve(settings, port=args.port, open_browser=not args.no_browser, sample=sample)
 
 
 def _doctor(settings: Settings) -> int:

@@ -30,6 +30,10 @@
           <span>Completed</span>
           <span class="menu-count" id="count-completed">0</span>
         </button>
+        <button type="button" class="menu-item" id="menu-applied">
+          <span>Applied</span>
+          <span class="menu-count" id="count-applied">0</span>
+        </button>
       </nav>
       <form id="add-form">
         <h2>Add a posting</h2>
@@ -61,13 +65,9 @@
         <p id="run-error" class="form-error" role="alert"></p>
       </form>
       <div id="missing"></div>
-      <nav id="job-nav" aria-label="Job queue">
-        <div id="counts"></div>
-        <div id="queue"></div>
-      </nav>
     </aside>
     <main id="detail">
-      <p class="empty">Select a row. The fit map, keyword coverage, and preview appear when it is ready for review or the run has errored.</p>
+      <p class="empty">Loading the list.</p>
     </main>
   </div>
   <script src="/app.js"></script>
