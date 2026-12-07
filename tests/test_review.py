@@ -220,6 +220,8 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         assert b"ATS keywords" in script
         assert b"Mark applied" in script
         assert b"Return to queue" in script
+        assert b"Mark pending and run again later" in script
+        assert b"Refresh" in body
         status, _headers, added = _request(
             httpd,
             "POST",
@@ -362,6 +364,65 @@ def test_sample_queue_covers_every_section():
     assert ready["fit"]["gaps"] == 1
     detail = build_job(settings, ready["sheet_row"])
     assert detail["preview"]["resume_blocks"][0]["text"] == "Alex Rivera"
+
+
+def test_review_follows_the_posting_when_the_row_moves(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    monkeypatch.setattr("applyapp.review.validate_public_url", lambda url: url)
+    settings = _settings(tmp_path)
+    output = tmp_path / "output"
+    resume = output / "resume.docx"
+    cover = output / "cover.docx"
+    qa = output / "qa.docx"
+    job = append_job(settings, job_url="https://jobs.example.com/role", company="Northwind", role="Engineer")
+    updated = update_job(settings, job, status="ready_for_review")
+    record = record_from_state(_state(updated, resume, cover, qa, output), status="ready_for_review")
+    record["sheet_row"] = 9
+    record["processed_at"] = "2026-12-07T12:00:00Z"
+    save_record(settings, record)
+    older = dict(record)
+    older["sheet_row"] = 4
+    older["processed_at"] = "2020-01-01T00:00:00Z"
+    older["analysis"] = dict(record["analysis"])
+    older["analysis"]["must_have_skills"] = ["COBOL"]
+    save_record(settings, older)
+    detail = build_job(settings, updated.sheet_row)
+    assert detail["viewable"] is True
+    assert detail["fit"]["must_have"] == ["Python"]
+    assert load_record(settings, updated.sheet_row) is None
+
+
+def test_activity_reports_status_without_reading_the_queue(tmp_path, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise AssertionError("activity read the queue")
+
+    monkeypatch.setattr("applyapp.review.fetch_all_jobs", boom)
+    monkeypatch.setattr("applyapp.queue.fetch_all_jobs", boom)
+    app = ReviewApp(_settings(tmp_path))
+    app.supervisor.note_status(4, "processing")
+    app.supervisor.note_status(4, "ready_for_review")
+    headers = {"Host": "127.0.0.1"}
+    first = json.loads(dispatch(app, "GET", "/api/activity?since=0", headers, b"").body)
+    assert first["running"] is False
+    assert [item["status"] for item in first["changes"]] == ["processing", "ready_for_review"]
+    second = json.loads(dispatch(app, "GET", "/api/activity?since=2", headers, b"").body)
+    assert second["changes"] == []
+    junk = json.loads(dispatch(app, "GET", "/api/activity?since=nope", headers, b"").body)
+    assert len(junk["changes"]) == 2
+
+
+def test_process_jobs_reports_each_status_change(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    append_job(settings, job_url="https://jobs.example.com/ok", company="Northwind", role="Engineer")
+    notes = []
+
+    class Graph:
+        def stream(self, state, stream_mode="values"):
+            yield {**state, "job": state["job"].model_copy(update={"status": "ready_for_review"})}
+
+    process_jobs(settings, Graph(), on_status=lambda row, status: notes.append((row, status)))
+    assert notes == [(2, "processing"), (2, "ready_for_review")]
 
 
 def test_queue_read_failure_is_explained(tmp_path, monkeypatch):

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -84,7 +85,11 @@ def missing_runtime(settings: Settings) -> list[str]:
     return missing
 
 
-def execute_run(settings: Settings, limit: int | None = None) -> RunResult:
+def execute_run(
+    settings: Settings,
+    limit: int | None = None,
+    on_status: Callable[[int, str], None] | None = None,
+) -> RunResult:
     """Take the run lock, then process pending rows. Exit 0 when another run holds the lock."""
     missing = missing_runtime(settings)
     if missing:
@@ -101,12 +106,17 @@ def execute_run(settings: Settings, limit: int | None = None) -> RunResult:
             message="Another ApplyApp run is already in progress.",
         )
     try:
-        return process_jobs(settings, limit=limit)
+        return process_jobs(settings, limit=limit, on_status=on_status)
     finally:
         lock.release()
 
 
-def process_jobs(settings: Settings, graph=None, limit: int | None = None) -> RunResult:
+def process_jobs(
+    settings: Settings,
+    graph=None,
+    limit: int | None = None,
+    on_status: Callable[[int, str], None] | None = None,
+) -> RunResult:
     """Claim each job, run the graph, and save a review record."""
     jobs = fetch_pending_jobs(settings)
     if limit is not None:
@@ -130,6 +140,8 @@ def process_jobs(settings: Settings, graph=None, limit: int | None = None) -> Ru
         if job.status == "processing":
             logger.info("Reclaiming stuck row %s", job.sheet_row)
         claimed = claim_job(job, settings)
+        if job.status != claimed.status:
+            _notify(on_status, claimed.sheet_row, claimed.status)
         logger.info("Processing row %s: %s", claimed.sheet_row, claimed.job_url)
         latest: dict = {"job": claimed, "revision_count": 0}
         try:
@@ -147,9 +159,15 @@ def process_jobs(settings: Settings, graph=None, limit: int | None = None) -> Ru
                 latest["job"] = mark_error(_job_from(latest), settings, message)
             except Exception:
                 logger.exception("Could not write Error cell for row %s", claimed.sheet_row)
+            else:
+                failed = _job_from(latest)
+                _notify(on_status, failed.sheet_row, failed.status)
             _save(settings, latest, status="error", error=message)
             continue
         _save(settings, latest, status="ready_for_review", error="")
+        finished = _job_from(latest)
+        if finished.status != "processing":
+            _notify(on_status, finished.sheet_row, finished.status)
         logger.info("Ready for review: row %s", claimed.sheet_row)
 
     processed = len(jobs)
@@ -161,6 +179,13 @@ def process_jobs(settings: Settings, graph=None, limit: int | None = None) -> Ru
     else:
         message = f"{processed} row(s) ready for review."
     return RunResult(exit_code=1 if failures else 0, processed=processed, failures=failures, message=message)
+
+
+def _notify(on_status: Callable[[int, str], None] | None, sheet_row: int, status: str) -> None:
+    """Tell the review page that one queue row changed status. The sheet is not read here."""
+    if on_status is None:
+        return
+    on_status(sheet_row, status)
 
 
 def _save(settings: Settings, state: dict, *, status: str, error: str) -> None:

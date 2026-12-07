@@ -77,6 +77,22 @@ h1 {
   max-width: 36rem;
 }
 
+#refresh-button {
+  margin-top: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 14px;
+  background: var(--card);
+  color: var(--navy);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#refresh-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .shell {
   flex: 1;
   min-height: 0;
@@ -322,12 +338,22 @@ main {
 
 .empty, .note, .muted { color: var(--muted); }
 
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+}
+
 .detail-head h2 {
   margin: 4px 0;
   font-family: Georgia, "Iowan Old Style", Palatino, serif;
   font-size: 28px;
   font-weight: 600;
 }
+
+.title-row .retry { flex: 0 0 auto; }
 
 .detail-head .status {
   margin: 0;

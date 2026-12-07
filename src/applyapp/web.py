@@ -17,7 +17,7 @@ import webbrowser
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from applyapp.config import Settings
 from applyapp.errors import redact_secrets
@@ -67,6 +67,16 @@ class RunSupervisor:
         self._guard = threading.Lock()
         self.running = False
         self.last: dict | None = None
+        self.revision = 0
+        self.changes: list[dict] = []
+
+    def note_status(self, sheet_row: int, status: str) -> None:
+        """Record one row's status change. This does not read the spreadsheet."""
+        with self._guard:
+            self.revision += 1
+            self.changes.append({"revision": self.revision, "sheet_row": int(sheet_row), "status": status})
+            if len(self.changes) > 50:
+                self.changes = self.changes[-50:]
 
     def start(self, settings: Settings, limit: int | None) -> dict:
         with self._guard:
@@ -81,9 +91,20 @@ class RunSupervisor:
         with self._guard:
             return {"running": self.running, "last": self.last}
 
+    def activity(self, since: int) -> dict:
+        """Run progress for the page. No spreadsheet read."""
+        with self._guard:
+            changes = [item for item in self.changes if item["revision"] > since]
+            return {
+                "running": self.running,
+                "revision": self.revision,
+                "last_run": self.last,
+                "changes": changes,
+            }
+
     def _run(self, settings: Settings, limit: int | None) -> None:
         try:
-            result = execute_run(settings, limit=limit)
+            result = execute_run(settings, limit=limit, on_status=self.note_status)
         except Exception as exc:
             logger.exception("Review run failed")
             result = RunResult(exit_code=1, message=redact_secrets(str(exc))[:500])
@@ -212,6 +233,8 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         return _static(path[1:])
     if method == "GET" and path == "/api/queue":
         return _json(200, _queue_payload(app))
+    if method == "GET" and path == "/api/activity":
+        return _json(200, app.supervisor.activity(_since(target)))
     match = _JOB.fullmatch(path)
     if method == "GET" and match:
         return _json(200, build_job(app.settings, int(match.group(1))))
@@ -430,6 +453,15 @@ def _object(body: bytes) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Send a JSON object.")
     return payload
+
+
+def _since(target: str) -> int:
+    raw = (parse_qs(urlparse(target).query).get("since") or ["0"])[0]
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return value if value > 0 else 0
 
 
 def _limit(payload: dict) -> int | None:

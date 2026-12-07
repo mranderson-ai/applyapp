@@ -184,7 +184,9 @@ The left menu lists Queue, Completed, and Applied. The add-a-posting form stays 
 
 Queue lists pending and running rows. Completed lists rows that are `ready_for_review` or `error` and are not applied. Applied lists rows whose Applied cell is `Yes`.
 
-Mark applied writes `Yes` in the Applied column after you submit that application yourself. Return to queue clears Status, the resume and cover letter links, and Applied, so the row is waiting to run again. A sheet that has no Applied column gets one the first time you mark a row. Pending and running rows stay on Queue until the run finishes.
+Mark applied writes `Yes` in the Applied column after you submit that application yourself. Return to queue clears Status, the resume and cover letter links, and Applied, so the row is waiting to run again. A completed job that is ready for review or failed also has Mark pending and run again later beside the title. That sets Status back to pending and clears Error, and leaves the resume and cover letter links until the next run. Applied rows do not get that button. Return to queue is what clears Applied. A sheet that has no Applied column gets one the first time you mark a row. Pending and running rows stay on Queue until the run finishes.
+
+Refresh reads the queue once. While a run is going, the page watches that run and reads the queue again only when a row is ready or has failed, so a Google Sheet is not reread every few seconds. The saved review stays with the posting URL, so it still opens after rows are inserted above that job.
 
 `python -m applyapp ui --demo` opens fictional sample jobs and does not read your Sheet or `jobs.xlsx`. The same sample opens when ApplyApp is not set up yet, so the page can be previewed before `applyapp init`. After init, `python -m applyapp ui` opens your own queue.
 

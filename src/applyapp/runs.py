@@ -55,6 +55,43 @@ def save_record(settings: Settings, record: dict) -> Path:
 
 def load_record(settings: Settings, sheet_row: int) -> dict | None:
     path = runs_directory(settings) / f"row-{int(sheet_row)}.json"
+    data = _read_record(path)
+    if data is None:
+        return None
+    if int(data.get("sheet_row") or 0) != int(sheet_row):
+        return None
+    return data
+
+
+def record_for_job(settings: Settings, job: JobRow) -> dict | None:
+    """The review for this posting, even if the sheet row number has changed.
+
+    Records are filed by the row number at save time. Inserting rows above a
+    finished job moves it, so the page matches the posting URL instead.
+    """
+    url = (job.job_url or "").strip()
+    if not url:
+        return None
+    direct = load_record(settings, job.sheet_row)
+    if direct and (direct.get("job_url") or "").strip() == url:
+        return direct
+    best: dict | None = None
+    best_stamp = ""
+    root = runs_directory(settings)
+    if not root.is_dir():
+        return None
+    for path in root.glob("row-*.json"):
+        data = _read_record(path)
+        if data is None or (data.get("job_url") or "").strip() != url:
+            continue
+        stamp = str(data.get("processed_at") or "")
+        if best is None or stamp >= best_stamp:
+            best = data
+            best_stamp = stamp
+    return best
+
+
+def _read_record(path: Path) -> dict | None:
     if not path.is_file():
         return None
     try:
@@ -63,8 +100,6 @@ def load_record(settings: Settings, sheet_row: int) -> dict | None:
         logger.warning("Could not read review record %s", path.name)
         return None
     if not isinstance(data, dict):
-        return None
-    if int(data.get("sheet_row") or 0) != int(sheet_row):
         return None
     return data
 

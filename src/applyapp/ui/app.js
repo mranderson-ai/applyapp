@@ -19,10 +19,16 @@ const state = {
   sample: false,
   filters: { company: "", role: "", errorsOnly: false },
   checked: new Set(),
+  missing: [],
+  seenRevision: 0,
+  refreshing: false,
 };
+
+const ACTIVITY_MS = 2000;
 
 document.getElementById("add-form").addEventListener("submit", onAdd);
 document.getElementById("run-form").addEventListener("submit", onRun);
+document.getElementById("refresh-button").addEventListener("click", () => refresh());
 document.getElementById("menu-queue").addEventListener("click", () => showSection("queue"));
 document.getElementById("menu-completed").addEventListener("click", () => showSection("completed"));
 document.getElementById("menu-applied").addEventListener("click", () => showSection("applied"));
@@ -123,19 +129,31 @@ async function onRun(event) {
   }
 }
 
-let timer = 0;
-
-function schedule(ms) {
-  clearTimeout(timer);
-  timer = setTimeout(refresh, ms);
-}
+let watchTimer = 0;
+let watchGeneration = 0;
 
 async function refresh() {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  const button = document.getElementById("refresh-button");
+  button.disabled = true;
   try {
-    const data = await api("/api/queue");
+    const baseline = await api("/api/activity?since=0");
+    let data = await api("/api/queue");
+    const during = await api(`/api/activity?since=${baseline.revision || 0}`);
+    if ((during.changes || []).length) {
+      data = await api("/api/queue");
+      const tail = await api("/api/activity?since=0");
+      state.seenRevision = tail.revision || during.revision || 0;
+    } else {
+      state.seenRevision = during.revision || baseline.revision || 0;
+    }
     state.jobs = data.jobs || [];
     const hashed = readHash();
-    if (!state.selected) {
+    const open = state.jobs.find((job) => job.sheet_row === state.selected);
+    if (open && open.section) {
+      state.section = open.section;
+    } else if (!state.selected) {
       if (hashed.section) state.section = hashed.section;
       if (hashed.row) {
         const hashedJob = state.jobs.find((job) => job.sheet_row === hashed.row);
@@ -144,6 +162,7 @@ async function refresh() {
     }
     renderChrome(data);
     renderMenu();
+    if (open && open.section) writeHash();
     if (!state.selected && hashed.row && state.jobs.some((job) => job.sheet_row === hashed.row)) {
       selectRow(hashed.row);
     }
@@ -157,11 +176,78 @@ async function refresh() {
     } else if (!state.selected) {
       renderList();
     }
-    schedule(data.running ? 1500 : 5000);
+    if (data.running) beginWatch();
+    else stopWatch();
   } catch (err) {
     document.getElementById("run-status").textContent = err.message;
-    schedule(5000);
+  } finally {
+    state.refreshing = false;
+    button.disabled = false;
   }
+}
+
+function beginWatch() {
+  clearTimeout(watchTimer);
+  const generation = ++watchGeneration;
+  watchTimer = setTimeout(() => pollActivity(generation), ACTIVITY_MS);
+}
+
+function stopWatch() {
+  watchGeneration += 1;
+  clearTimeout(watchTimer);
+  watchTimer = 0;
+}
+
+async function pollActivity(generation) {
+  if (generation !== watchGeneration) return;
+  try {
+    const data = await api(`/api/activity?since=${state.seenRevision}`);
+    if (generation !== watchGeneration) return;
+    state.seenRevision = data.revision || state.seenRevision;
+    const changes = data.changes || [];
+    const finished = changes.some((item) => item.status === "ready_for_review" || item.status === "error");
+    if (finished) {
+      await refresh();
+      if (generation === watchGeneration) {
+        watchTimer = setTimeout(() => pollActivity(generation), ACTIVITY_MS);
+      }
+      return;
+    }
+    applyProcessing(changes);
+    renderRunState(data);
+    if (data.running) {
+      watchTimer = setTimeout(() => pollActivity(generation), ACTIVITY_MS);
+    } else {
+      stopWatch();
+    }
+  } catch (err) {
+    if (generation !== watchGeneration) return;
+    document.getElementById("run-status").textContent = err.message;
+    watchTimer = setTimeout(() => pollActivity(generation), ACTIVITY_MS);
+  }
+}
+
+function applyProcessing(changes) {
+  let painted = false;
+  changes.forEach((change) => {
+    if (change.status !== "processing") return;
+    const job = state.jobs.find((item) => item.sheet_row === change.sheet_row);
+    if (!job || job.status === "processing") return;
+    job.status = "processing";
+    job.section = "queue";
+    painted = true;
+    if (state.selected === job.sheet_row) {
+      const pill = document.querySelector("#detail .detail-head .status");
+      if (pill) {
+        pill.className = "status processing";
+        pill.textContent = STATUS_LABEL.processing;
+      }
+    }
+  });
+  if (!painted) return;
+  renderMenu();
+  const main = document.getElementById("detail");
+  if (main.dataset.view === "list") paintRows();
 }
 
 function stamp(job) {
@@ -187,11 +273,24 @@ function renderMenu() {
 function renderChrome(data) {
   state.queueError = data.error || "";
   state.sample = Boolean(data.sample);
+  state.missing = data.missing || [];
   document.getElementById("context").textContent = `${data.queue_label}  ·  ${data.store_label}`;
+  renderRunState(data);
+  const missing = document.getElementById("missing");
+  missing.replaceChildren();
+  if (state.missing.length) {
+    missing.append(el("p", {}, ["Run is waiting on:"]));
+    const list = el("ul");
+    state.missing.forEach((item) => list.append(el("li", {}, [item])));
+    missing.append(list);
+  }
+}
+
+function renderRunState(data) {
   const status = document.getElementById("run-status");
   if (data.running) {
-    status.textContent = "Running pending rows. A row shows its review once it is ready, or if it errors.";
-  } else if (data.sample) {
+    status.textContent = "Running pending rows. The list reloads when a row finishes.";
+  } else if (state.sample) {
     status.textContent = "Sample jobs. Your queue is not open. Nothing is submitted from this page.";
   } else if (data.last_run && data.last_run.message) {
     status.textContent = data.last_run.message;
@@ -199,16 +298,8 @@ function renderChrome(data) {
     status.textContent = "Nothing is submitted from this page.";
   }
   const button = document.getElementById("run-button");
-  button.disabled = Boolean(data.running) || Boolean(data.sample) || (data.missing || []).length > 0;
+  button.disabled = Boolean(data.running) || state.sample || state.missing.length > 0;
   button.textContent = data.running ? "Running" : "Run pending";
-  const missing = document.getElementById("missing");
-  missing.replaceChildren();
-  if (data.missing && data.missing.length) {
-    missing.append(el("p", {}, ["Run is waiting on:"]));
-    const list = el("ul");
-    data.missing.forEach((item) => list.append(el("li", {}, [item])));
-    missing.append(list);
-  }
 }
 
 function renderList() {
@@ -510,7 +601,11 @@ function renderDetail(data) {
   const head = el("header", { class: "detail-head" });
   const [statusClass, statusLabel] = pillFor(job);
   head.append(el("p", { class: `status ${statusClass}` }, [statusLabel]));
-  head.append(el("h2", {}, [title]));
+  const titleRow = el("div", { class: "title-row" });
+  titleRow.append(el("h2", {}, [title]));
+  const retry = retryButton(job);
+  if (retry) titleRow.append(retry);
+  head.append(titleRow);
   const meta = el("p", { class: "meta" });
   const href = safeHttp(job.job_url);
   if (href) {
@@ -546,6 +641,37 @@ function renderDetail(data) {
     details.append(el("pre", { class: "posting-text" }, [data.posting_text]));
     main.append(details);
   }
+}
+
+function retryButton(job) {
+  if (job.section !== "completed") return null;
+  if (job.status !== "ready_for_review" && job.status !== "error") return null;
+  const button = el("button", { type: "button", class: "text-button retry" }, ["Mark pending and run again later"]);
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    api(`/api/jobs/${job.sheet_row}/retry`, { method: "POST", body: "{}" })
+      .then((data) => {
+        const next = data.job;
+        if (next) {
+          state.section = next.section || "queue";
+          state.selected = next.sheet_row;
+        }
+        state.detailStamp = "";
+        state.detailReady = false;
+        writeHash();
+        return refresh();
+      })
+      .catch((err) => {
+        button.disabled = false;
+        let note = document.getElementById("action-note");
+        if (!note) {
+          note = el("p", { id: "action-note", class: "banner error", role: "alert" }, [""]);
+          button.parentElement.append(note);
+        }
+        note.textContent = err.message;
+      });
+  });
+  return button;
 }
 
 function actionBar(job) {

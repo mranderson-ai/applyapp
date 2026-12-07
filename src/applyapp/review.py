@@ -18,7 +18,7 @@ from applyapp.models import JobRow
 from applyapp.posting import validate_public_url
 from applyapp.google.sheets import cell_is_applied
 from applyapp.queue import fetch_all_jobs, job_by_row, jobs_path, section_for
-from applyapp.runs import load_record
+from applyapp.runs import record_for_job
 
 VIEWABLE = {"ready_for_review", "error"}
 _STAGES = (
@@ -180,10 +180,7 @@ def _summary(job: JobRow, *, status: str, has_record: bool, record: dict | None 
 
 
 def _matching_record(settings: Settings, job: JobRow) -> dict | None:
-    record = load_record(settings, job.sheet_row)
-    if not record or record.get("job_url") != job.job_url:
-        return None
-    return record
+    return record_for_job(settings, job)
 
 
 def _mapping(value: object) -> dict:
