@@ -37,8 +37,13 @@ APPLIED_HEADER = "Applied"
 APPLIED_HEADERS = ("applied",)
 APPLIED_MARK = "Yes"
 APPLIED_NOTE = "Yes after you submit this application yourself. ApplyApp does not submit it."
+INTERVIEW_HEADER = "First Interview"
+INTERVIEW_HEADERS = ("first interview", "interview")
+INTERVIEW_MARK = "Yes"
+INTERVIEW_NOTE = "Yes after this application books a first interview. ApplyApp does not book it."
 PENDING_STATUSES = {"", "pending", "processing"}  # processing = reclaim after a crash
 _APPLIED_YES = {"yes", "y", "true", "applied"}
+_INTERVIEW_YES = {"yes", "y", "true"}
 
 
 def _sheet_id(settings: Settings) -> str:
@@ -71,6 +76,11 @@ def header_index(headers: list[str], names: tuple[str, ...]) -> int | None:
 def cell_is_applied(value: str) -> bool:
     """True when the Applied cell means the person already submitted this job."""
     return _norm(value) in _APPLIED_YES
+
+
+def cell_is_interview(value: str) -> bool:
+    """True when the First Interview cell means this application booked one."""
+    return _norm(value) in _INTERVIEW_YES
 
 
 def _a1(col_index: int, row: int) -> str:
@@ -193,6 +203,7 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
     output_col = _col_index(headers, OUTPUT_HEADERS)
     processed_col = _col_index(headers, PROCESSED_HEADERS)
     applied_col = _col_index(headers, APPLIED_HEADERS)
+    interview_col = _col_index(headers, INTERVIEW_HEADERS)
 
     jobs: list[JobRow] = []
     for index, row in enumerate(rows[1:], start=2):
@@ -230,6 +241,7 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
                 resume_doc_url=cell(resume_col),
                 cover_letter_doc_url=cell(cover_col),
                 applied=cell(applied_col),
+                interview=cell(interview_col),
                 resume_col=resume_col,
                 cover_col=cover_col,
                 status_col=status_col,
@@ -239,6 +251,7 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
                 company_col=company_col,
                 role_col=role_col,
                 applied_col=applied_col,
+                interview_col=interview_col,
             )
         )
     return jobs
@@ -274,6 +287,7 @@ def field_columns(job: JobRow) -> dict[str, int | None]:
         "company": job.company_col,
         "role": job.role_col,
         "applied": job.applied_col,
+        "interview": job.interview_col,
     }
 
 
@@ -444,6 +458,47 @@ def applied_column_requests(sheet_id: int, insert_at: int) -> list[dict]:
             }
         },
     ]
+
+
+def interview_column_requests(sheet_id: int, insert_at: int) -> list[dict]:
+    """Batch request that appends a First Interview header. `insert_at` is 0-based."""
+    requests = applied_column_requests(sheet_id, insert_at)
+    requests[1]["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]["stringValue"] = INTERVIEW_HEADER
+    requests[1]["updateCells"]["rows"][0]["values"][0]["note"] = INTERVIEW_NOTE
+    requests[2]["updateDimensionProperties"]["properties"]["pixelSize"] = 150
+    return requests
+
+
+def ensure_interview_column(settings: Settings) -> int:
+    """0-based First Interview column. Adds the header when the Sheet does not have one."""
+    service = sheets_service(settings)
+    spreadsheet_id = _sheet_id(settings)
+    meta = service.spreadsheets().get(
+        spreadsheetId=spreadsheet_id,
+        fields="sheets.properties",
+    ).execute()
+    sheets = meta.get("sheets") or []
+    if not sheets:
+        raise RuntimeError("The queue has no First Interview column.")
+    props = sheets[0]["properties"]
+    gid = props["sheetId"]
+    title = props["title"].replace("'", "''")
+    result = (
+        service.spreadsheets()
+        .values()
+        .get(spreadsheetId=spreadsheet_id, range=f"'{title}'!1:1")
+        .execute()
+    )
+    headers = (result.get("values") or [[]])[0]
+    existing = _col_index(headers, INTERVIEW_HEADERS)
+    if existing is not None:
+        return existing
+    insert_at = len(headers)
+    service.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": interview_column_requests(gid, insert_at)},
+    ).execute()
+    return insert_at
 
 
 def ensure_applied_column(settings: Settings) -> int:

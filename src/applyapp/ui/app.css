@@ -368,6 +368,14 @@ main {
 .status.ready_for_review { color: var(--ready); }
 .status.error { color: var(--error); }
 .status.applied { color: var(--navy); }
+.status.interview { color: var(--ready); }
+
+.status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
 
 .meta { color: var(--muted); font-size: 13px; }
 
@@ -620,6 +628,38 @@ main {
 
 .summary { margin: 12px 0 0; }
 
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 280px));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.kpis[hidden] { display: none; }
+
+.kpi {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.kpi-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.kpi-value {
+  margin: 4px 0 0;
+  font-family: Georgia, "Iowan Old Style", Palatino, serif;
+  font-size: 32px;
+  line-height: 1.1;
+  color: var(--navy);
+}
+
 .list-head {
   display: flex;
   flex-wrap: wrap;
@@ -777,6 +817,7 @@ main {
     overflow: visible;
     padding: 16px;
   }
+  .kpis { grid-template-columns: 1fr; }
   .top { flex-direction: column; align-items: start; }
   .top-meta { text-align: left; }
   .qa-card { position: static; max-height: none; }

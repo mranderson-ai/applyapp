@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from applyapp.config import Settings
 from applyapp.errors import redact_secrets
 from applyapp.posting import UnsafeUrlError
-from applyapp.queue import append_job, mark_applied, requeue_job, retry_job
+from applyapp.queue import append_job, clear_interview, mark_applied, mark_interview, requeue_job, retry_job
 from applyapp.review import build_job, build_queue, resolve_target, source_labels
 from applyapp.runner import RunResult, execute_run, missing_runtime
 
@@ -33,6 +33,8 @@ _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document
 _JOB = re.compile(r"^/api/jobs/(\d+)$")
 _JOB_RETRY = re.compile(r"^/api/jobs/(\d+)/retry$")
 _JOB_APPLIED = re.compile(r"^/api/jobs/(\d+)/applied$")
+_JOB_INTERVIEW_CLEAR = re.compile(r"^/api/jobs/(\d+)/interview/clear$")
+_JOB_INTERVIEW = re.compile(r"^/api/jobs/(\d+)/interview$")
 _JOB_REQUEUE = re.compile(r"^/api/jobs/(\d+)/requeue$")
 _JOB_OPEN = re.compile(r"^/api/jobs/(\d+)/open/(resume|cover|qa|folder)$")
 _JOB_FILE = re.compile(r"^/api/jobs/(\d+)/file/(resume|cover|qa)$")
@@ -265,6 +267,14 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         if match:
             mark_applied(app.settings, int(match.group(1)))
             return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_INTERVIEW_CLEAR.fullmatch(path)
+        if match:
+            clear_interview(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_INTERVIEW.fullmatch(path)
+        if match:
+            mark_interview(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
         match = _JOB_REQUEUE.fullmatch(path)
         if match:
             requeue_job(app.settings, int(match.group(1)))
@@ -287,6 +297,7 @@ def _queue_payload(app: ReviewApp) -> dict:
             "queue_label": queue_label,
             "store_label": store_label,
             "jobs": [],
+            "interview_kpis": {"first_interviews": 0, "applied": 0, "conversion": None},
             "error": redact_secrets(str(exc))[:500] or "The queue could not be read.",
         }
     status = app.supervisor.status()
@@ -299,8 +310,8 @@ def _queue_payload(app: ReviewApp) -> dict:
 
 def _bulk(app: ReviewApp, payload: dict) -> dict:
     action = str(payload.get("action") or "")
-    if action not in {"requeue", "applied"}:
-        raise ValueError("Choose return to queue or mark applied.")
+    if action not in {"requeue", "applied", "interview"}:
+        raise ValueError("Choose return to queue, mark applied, or mark first interview.")
     rows = payload.get("sheet_rows")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Choose at least one job.")
@@ -319,6 +330,8 @@ def _bulk(app: ReviewApp, payload: dict) -> dict:
         try:
             if action == "requeue":
                 requeue_job(app.settings, raw)
+            elif action == "interview":
+                mark_interview(app.settings, raw)
             else:
                 mark_applied(app.settings, raw)
         except KeyError:

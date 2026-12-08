@@ -251,7 +251,7 @@ function applyProcessing(changes) {
 }
 
 function stamp(job) {
-  return [job.status, job.applied, job.section, job.processed_at, job.error, job.has_record, job.resume_doc_url, job.cover_letter_doc_url].join("|");
+  return [job.status, job.applied, job.interview, job.section, job.processed_at, job.error, job.has_record, job.resume_doc_url, job.cover_letter_doc_url].join("|");
 }
 
 function renderMenu() {
@@ -324,6 +324,10 @@ function showList() {
 
 function listShell() {
   const wrap = el("div", { class: "job-list" });
+  const kpis = el("div", { id: "interview-kpis", class: "kpis" });
+  kpis.hidden = true;
+  kpis.append(kpiCard("kpi-count", "Number of First Interviews", "0"));
+  kpis.append(kpiCard("kpi-rate", "First Interview Conversion Rate", "—"));
   const head = el("div", { class: "list-head" });
   head.append(el("h2", { id: "list-title" }, ["Queue"]));
   const filters = el("div", { class: "filters" });
@@ -339,6 +343,7 @@ function listShell() {
   bulk.append(
     el("button", { type: "button", id: "bulk-requeue", class: "quiet" }, ["Return to queue"]),
     el("button", { type: "button", id: "bulk-applied", class: "text-button" }, ["Mark applied"]),
+    el("button", { type: "button", id: "bulk-interview", class: "text-button" }, ["Mark first interview"]),
     el("p", { id: "bulk-note", class: "muted" }, [""]),
   );
   const error = el("p", { id: "list-error", class: "banner error", role: "alert" });
@@ -355,11 +360,19 @@ function listShell() {
     el("th", {}, ["Role"]),
     el("th", {}, ["Keywords"]),
     el("th", {}, ["Fit"]),
+    el("th", { id: "interview-col" }, ["Interview"]),
   );
   table.append(el("thead", {}, [headRow]), el("tbody", { id: "job-rows" }));
   tableWrap.append(table);
-  wrap.append(head, bulk, error, el("p", { id: "list-empty", class: "empty" }), tableWrap);
+  wrap.append(kpis, head, bulk, error, el("p", { id: "list-empty", class: "empty" }), tableWrap);
   return wrap;
+}
+
+function kpiCard(id, label, value) {
+  const card = el("section", { class: "kpi" });
+  card.append(el("p", { class: "kpi-label" }, [label]));
+  card.append(el("p", { id, class: "kpi-value" }, [value]));
+  return card;
 }
 
 function filterField(label, id, value) {
@@ -390,6 +403,7 @@ function bindList() {
   });
   document.getElementById("bulk-requeue").addEventListener("click", () => bulkAction("requeue"));
   document.getElementById("bulk-applied").addEventListener("click", () => bulkAction("applied"));
+  document.getElementById("bulk-interview").addEventListener("click", () => bulkAction("interview"));
 }
 
 function visibleJobs() {
@@ -431,12 +445,34 @@ function paintRows() {
   all.indeterminate = selected > 0 && selected < visible.length;
   all.disabled = visible.length === 0;
   const none = state.checked.size === 0;
+  const onApplied = state.section === "applied";
   document.getElementById("bulk-requeue").disabled = none;
   document.getElementById("bulk-applied").disabled = none;
+  const interviewButton = document.getElementById("bulk-interview");
+  interviewButton.hidden = !onApplied;
+  interviewButton.disabled = none;
+  document.getElementById("interview-col").hidden = !onApplied;
+  paintInterviewKpis(onApplied);
   document.getElementById("list-title").textContent = { queue: "Queue", completed: "Completed", applied: "Applied" }[state.section] || "Queue";
   const banner = document.getElementById("list-error");
   banner.hidden = !state.queueError;
   banner.textContent = state.queueError;
+}
+
+function paintInterviewKpis(onApplied) {
+  const kpis = document.getElementById("interview-kpis");
+  if (!kpis) return;
+  kpis.hidden = !onApplied;
+  if (!onApplied) return;
+  const applied = state.jobs.filter((job) => job.section === "applied");
+  const interviews = applied.filter((job) => job.interview).length;
+  document.getElementById("kpi-count").textContent = String(interviews);
+  document.getElementById("kpi-rate").textContent = applied.length ? formatRate(interviews, applied.length) : "—";
+}
+
+function formatRate(interviews, applied) {
+  const pct = (interviews / applied) * 100;
+  return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(1)}%`;
 }
 
 function emptyListMessage(hasJobs) {
@@ -463,7 +499,9 @@ function jobLine(job) {
   company.append(el("span", { class: `pill ${pillClass}` }, [pillLabel]));
   company.append(document.createTextNode(job.company ? ` ${job.company}` : " —"));
   if (job.error) company.append(el("span", { class: "cell-sub" }, [job.error]));
-  row.append(checkCell, postingCell(job), company, el("td", {}, [job.role || "—"]), el("td", {}, [keywordLine(job)]), el("td", {}, [fitLine(job)]));
+  const interview = el("td", { class: "interview-col" }, [job.interview ? "Yes" : "—"]);
+  interview.hidden = state.section !== "applied";
+  row.append(checkCell, postingCell(job), company, el("td", {}, [job.role || "—"]), el("td", {}, [keywordLine(job)]), el("td", {}, [fitLine(job)]), interview);
   row.addEventListener("click", () => selectRow(job.sheet_row));
   return row;
 }
@@ -502,11 +540,12 @@ async function bulkAction(action) {
   if (action === "requeue") {
     const count = rows.length;
     const noun = count === 1 ? "job" : "jobs";
-    const ok = window.confirm(`Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, and Applied.`);
+    const ok = window.confirm(`Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, Applied, and First Interview.`);
     if (!ok) return;
   }
   document.getElementById("bulk-requeue").disabled = true;
   document.getElementById("bulk-applied").disabled = true;
+  document.getElementById("bulk-interview").disabled = true;
   try {
     const result = await api("/api/jobs/bulk", {
       method: "POST",
@@ -600,7 +639,10 @@ function renderDetail(data) {
   const title = company && role ? `${company} — ${role}` : company || role || hostOf(job.job_url);
   const head = el("header", { class: "detail-head" });
   const [statusClass, statusLabel] = pillFor(job);
-  head.append(el("p", { class: `status ${statusClass}` }, [statusLabel]));
+  const statusRow = el("div", { class: "status-row" });
+  statusRow.append(el("p", { class: `status ${statusClass}` }, [statusLabel]));
+  if (job.interview) statusRow.append(el("p", { class: "status interview" }, ["First interview"]));
+  head.append(statusRow);
   const titleRow = el("div", { class: "title-row" });
   titleRow.append(el("h2", {}, [title]));
   const retry = retryButton(job);
@@ -677,29 +719,41 @@ function retryButton(job) {
 function actionBar(job) {
   const bar = el("div", { class: "actions" });
   const note = el("p", { id: "action-note", class: "muted" }, [
-    job.applied
-      ? "Applied is Yes on this row. Returning it to the queue clears that, the status, and the resume and cover letter links."
+    job.section === "applied"
+      ? "Applied is Yes on this row. Mark first interview when it books one. Returning it to the queue clears Applied, the first interview, the status, and the resume and cover letter links."
       : "Mark applied after you submit it yourself. Return to queue clears the status and the resume and cover letter links.",
   ]);
   let mark = null;
+  let interview = null;
+  const back = el("button", { type: "button", class: "quiet" }, ["Return to queue"]);
   if (!job.applied) {
     mark = el("button", { type: "button", class: "text-button" }, ["Mark applied"]);
-    mark.addEventListener("click", () => runAction(job.sheet_row, "applied", mark, back));
+    mark.addEventListener("click", () => runAction(job.sheet_row, "applied", [mark, interview, back]));
   }
-  const back = el("button", { type: "button", class: "quiet" }, ["Return to queue"]);
+  if (job.section === "applied") {
+    interview = el("button", { type: "button", class: job.interview ? "quiet" : "text-button" }, [
+      job.interview ? "Clear first interview" : "Mark first interview",
+    ]);
+    interview.addEventListener("click", () => {
+      runAction(job.sheet_row, job.interview ? "interview/clear" : "interview", [mark, interview, back]);
+    });
+  }
   back.addEventListener("click", () => {
-    const ok = window.confirm("Return this job to the queue? That clears the status, the resume and cover letter links, and Applied.");
+    const ok = window.confirm("Return this job to the queue? That clears the status, the resume and cover letter links, Applied, and First Interview.");
     if (!ok) return;
-    runAction(job.sheet_row, "requeue", mark, back);
+    runAction(job.sheet_row, "requeue", [mark, interview, back]);
   });
   if (mark) bar.append(mark);
+  if (interview) bar.append(interview);
   bar.append(back, note);
   return bar;
 }
 
-function runAction(row, name, mark, back) {
-  if (mark) mark.disabled = true;
-  back.disabled = true;
+function runAction(row, name, buttons) {
+  const controls = buttons.filter(Boolean);
+  controls.forEach((button) => {
+    button.disabled = true;
+  });
   api(`/api/jobs/${row}/${name}`, { method: "POST", body: "{}" })
     .then((data) => {
       state.section = data.job.section;
@@ -712,8 +766,9 @@ function runAction(row, name, mark, back) {
     .catch((err) => {
       const note = document.getElementById("action-note");
       if (note) note.textContent = err.message;
-      if (mark) mark.disabled = false;
-      back.disabled = false;
+      controls.forEach((button) => {
+        button.disabled = false;
+      });
     });
 }
 
