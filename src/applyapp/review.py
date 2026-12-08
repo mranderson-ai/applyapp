@@ -16,7 +16,7 @@ from applyapp.config import Settings
 from applyapp.coverage import keyword_coverage
 from applyapp.models import JobRow
 from applyapp.posting import validate_public_url
-from applyapp.google.sheets import cell_is_applied
+from applyapp.google.sheets import cell_is_applied, cell_is_interview
 from applyapp.queue import fetch_all_jobs, job_by_row, jobs_path, section_for
 from applyapp.runs import record_for_job
 
@@ -66,12 +66,19 @@ def build_queue(settings: Settings) -> dict:
         status = display_status(job.status)
         record = _matching_record(settings, job) if status in VIEWABLE else None
         jobs.append(_summary(job, status=status, has_record=record is not None, record=record))
+    applied = [item for item in jobs if item["section"] == "applied"]
+    first_interviews = sum(1 for item in applied if item["interview"])
     return {
         "queue": settings.job_queue.strip().lower() or "google",
         "document_store": settings.document_store.strip().lower() or "google",
         "queue_label": queue_label,
         "store_label": store_label,
         "jobs": jobs,
+        "interview_kpis": {
+            "first_interviews": first_interviews,
+            "applied": len(applied),
+            "conversion": None if not applied else first_interviews / len(applied),
+        },
     }
 
 
@@ -173,6 +180,7 @@ def _summary(job: JobRow, *, status: str, has_record: bool, record: dict | None 
         "viewable": status in VIEWABLE,
         "has_record": has_record,
         "applied": cell_is_applied(job.applied) or status == "applied",
+        "interview": cell_is_interview(job.interview),
         "section": section_for(job),
         "keywords": _keyword_brief(record) if record else None,
         "fit": _fit_brief(record) if record else None,

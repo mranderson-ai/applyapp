@@ -31,6 +31,8 @@ class JobRow(BaseModel):
     cover_letter_doc_url: str = ""
     # The Applied column is the human's own record that they submitted this one.
     applied: str = ""
+    # The First Interview column is the human's record that this application booked one.
+    interview: str = ""
     # Column indexes are None when that header is absent from the Sheet.
     resume_col: int | None = None
     cover_col: int | None = None
@@ -41,6 +43,7 @@ class JobRow(BaseModel):
     company_col: int | None = None
     role_col: int | None = None
     applied_col: int | None = None
+    interview_col: int | None = None
 
 
 class JobAnalysis(BaseModel):

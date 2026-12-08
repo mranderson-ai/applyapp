@@ -158,6 +158,48 @@ def test_completed_rows_can_be_marked_applied_and_returned(tmp_path, monkeypatch
     assert sheet.cell(ready.sheet_row, 10).value in ("", None)
 
 
+def test_applied_jobs_can_be_marked_as_a_first_interview(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    ready = append_job(settings, job_url="https://jobs.example.com/done", company="Northwind", role="Engineer")
+    waiting = append_job(settings, job_url="https://jobs.example.com/wait", company="Contoso", role="Analyst")
+    update_job(settings, ready, status="ready_for_review")
+    update_job(settings, waiting, status="ready_for_review")
+    app = ReviewApp(settings)
+    headers = {"Host": "127.0.0.1", "Content-Type": "application/json"}
+    marked = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/applied", headers, b"{}").body)
+    assert marked["job"]["interview"] is False
+    too_soon = dispatch(app, "POST", f"/api/jobs/{waiting.sheet_row}/interview", headers, b"{}")
+    assert too_soon.status == 400
+    interviewed = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview", headers, b"{}").body)
+    assert interviewed["job"]["interview"] is True
+    assert interviewed["job"]["section"] == "applied"
+    queue = build_queue(settings)
+    assert queue["interview_kpis"] == {"first_interviews": 1, "applied": 1, "conversion": 1.0}
+    saved = load_workbook(tmp_path / "jobs.xlsx").active
+    headers_row = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
+    interview_col = headers_row.index("First Interview") + 1
+    assert saved.cell(ready.sheet_row, interview_col).value == "Yes"
+    cleared = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview/clear", headers, b"{}").body)
+    assert cleared["job"]["interview"] is False
+    again = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview", headers, b"{}").body)
+    assert again["job"]["interview"] is True
+    returned = requeue_job(settings, ready.sheet_row)
+    assert returned.interview == ""
+    assert load_workbook(tmp_path / "jobs.xlsx").active.cell(ready.sheet_row, interview_col).value in ("", None)
+    bulk = json.loads(
+        dispatch(
+            app,
+            "POST",
+            "/api/jobs/bulk",
+            headers,
+            json.dumps({"action": "interview", "sheet_rows": [waiting.sheet_row]}).encode(),
+        ).body
+    )
+    assert bulk["updated"] == []
+    assert bulk["errors"][0]["sheet_row"] == waiting.sheet_row
+
+
 def test_mark_applied_adds_the_column_when_the_sheet_has_none(tmp_path, monkeypatch):
     _allow_public(monkeypatch)
     path = tmp_path / "jobs.xlsx"
@@ -217,10 +259,16 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         status, _headers, script = _request(httpd, "GET", "/app.js")
         assert status == 200
         assert b"Errors only" in script
+        assert b"filter-toggle" in script
         assert b"ATS keywords" in script
         assert b"Mark applied" in script
         assert b"Return to queue" in script
+        assert b'class: "danger"' in script
         assert b"Mark pending and run again later" in script
+        assert b"Mark first interview" in script
+        assert b"Booked first interview" in script
+        assert b"Number of First Interviews" in script
+        assert b"First Interview Conversion Rate" in script
         assert b"Refresh" in body
         status, _headers, added = _request(
             httpd,
