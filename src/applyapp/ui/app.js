@@ -341,7 +341,7 @@ function listShell() {
   head.append(filters);
   const bulk = el("div", { class: "bulk" });
   bulk.append(
-    el("button", { type: "button", id: "bulk-requeue", class: "quiet" }, ["Return to queue"]),
+    el("button", { type: "button", id: "bulk-requeue", class: "danger" }, ["Return to queue"]),
     el("button", { type: "button", id: "bulk-applied", class: "text-button" }, ["Mark applied"]),
     el("button", { type: "button", id: "bulk-interview", class: "text-button" }, ["Mark first interview"]),
     el("p", { id: "bulk-note", class: "muted" }, [""]),
@@ -725,7 +725,7 @@ function actionBar(job) {
   ]);
   let mark = null;
   let interview = null;
-  const back = el("button", { type: "button", class: "quiet" }, ["Return to queue"]);
+  const back = el("button", { type: "button", class: "danger" }, ["Return to queue"]);
   if (!job.applied) {
     mark = el("button", { type: "button", class: "text-button" }, ["Mark applied"]);
     mark.addEventListener("click", () => runAction(job.sheet_row, "applied", [mark, interview, back]));
@@ -745,6 +745,7 @@ function actionBar(job) {
   });
   if (mark) bar.append(mark);
   if (interview) bar.append(interview);
+  if (mark || interview) bar.append(el("span", { class: "action-split", "aria-hidden": "true" }));
   bar.append(back, note);
   return bar;
 }

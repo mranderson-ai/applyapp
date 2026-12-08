@@ -537,7 +537,27 @@ main {
   cursor: pointer;
 }
 
-.quiet:disabled, .text-button:disabled { opacity: 0.45; cursor: default; }
+.danger {
+  background: transparent;
+  color: var(--error);
+  border: 1px solid #e4c3b4;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.actions .danger { margin-left: 8px; }
+
+.action-split {
+  width: 1px;
+  align-self: stretch;
+  min-height: 28px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+.quiet:disabled, .text-button:disabled, .danger:disabled { opacity: 0.45; cursor: default; }
 
 .proof {
   display: grid;

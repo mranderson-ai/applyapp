@@ -262,6 +262,7 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         assert b"ATS keywords" in script
         assert b"Mark applied" in script
         assert b"Return to queue" in script
+        assert b'class: "danger"' in script
         assert b"Mark pending and run again later" in script
         assert b"Mark first interview" in script
         assert b"Number of First Interviews" in script
