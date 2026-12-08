@@ -163,6 +163,8 @@ CRITIQUE_BASE_URL=http://localhost:11434/v1
 
 A localhost URL does not need a real key. `applyapp doctor` prints the resolved provider and model for every step, and never prints the key. The model must support structured JSON output.
 
+A paid key does not have to cover every step. One row calls analyze, resume, cover, critique, and format. Format runs twice, once for each document. A failed critique repeats resume, cover, and critique until `MAX_REVISIONS` (default 2). Keep a paid model on resume and cover. Send analyze, critique, and format to a free OpenAI-compatible allowance, such as Groq, Google AI Studio, or an OpenRouter free model, or to a local server for those steps only. A Claude or Cursor chat subscription is not an endpoint this app can call. Check the mix with `python -m applyapp run --limit 1` before a full queue.
+
 ## Secrets and safety
 
 `.env`, `credentials.json`, and `token.json` stay out of git. `applyapp init` and `applyapp auth` write `.env` and `token.json` so only your user can read them. The Google token can read and change Drive files that account can open, because seed, Agent Project Docs, and output folders are chosen by URL. Do not share that file.
