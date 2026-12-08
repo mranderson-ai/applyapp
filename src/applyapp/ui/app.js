@@ -18,6 +18,7 @@ const state = {
   queueError: "",
   sample: false,
   filters: { company: "", role: "", errorsOnly: false },
+  filtersOpen: false,
   checked: new Set(),
   missing: [],
   seenRevision: 0,
@@ -329,16 +330,25 @@ function listShell() {
   kpis.append(kpiCard("kpi-count", "Number of First Interviews", "0"));
   kpis.append(kpiCard("kpi-rate", "First Interview Conversion Rate", "—"));
   const head = el("div", { class: "list-head" });
-  head.append(el("h2", { id: "list-title" }, ["Queue"]));
-  const filters = el("div", { class: "filters" });
+  const titleRow = el("div", { class: "list-title-row" });
+  titleRow.append(el("h2", { id: "list-title" }, ["Queue"]));
+  titleRow.append(el("button", {
+    type: "button",
+    id: "filter-toggle",
+    class: "quiet search-toggle",
+    "aria-expanded": state.filtersOpen ? "true" : "false",
+    "aria-controls": "filter-panel",
+  }, [searchLabel()]));
+  const filters = el("div", { id: "filter-panel", class: "filters" });
+  filters.hidden = !state.filtersOpen;
   filters.append(filterField("Company", "filter-company", state.filters.company));
   filters.append(filterField("Role", "filter-role", state.filters.role));
   const errors = el("label", { class: "check-filter" });
   const errorsBox = el("input", { id: "filter-errors", type: "checkbox" });
   errorsBox.checked = state.filters.errorsOnly;
   errors.append(errorsBox, document.createTextNode("Errors only"));
-  filters.append(errors);
-  head.append(filters);
+  filters.append(errors, el("button", { type: "button", id: "filter-clear", class: "quiet filter-clear" }, ["Clear"]));
+  head.append(titleRow, filters);
   const bulk = el("div", { class: "bulk" });
   bulk.append(
     el("button", { type: "button", id: "bulk-requeue", class: "danger" }, ["Return to queue"]),
@@ -381,7 +391,44 @@ function filterField(label, id, value) {
   return field;
 }
 
+function searchLabel() {
+  const count = filterCount();
+  return count ? `Search · ${count}` : "Search";
+}
+
+function filterCount() {
+  let count = 0;
+  if (state.filters.company.trim()) count += 1;
+  if (state.filters.role.trim()) count += 1;
+  if (state.filters.errorsOnly) count += 1;
+  return count;
+}
+
+function paintSearchToggle() {
+  const button = document.getElementById("filter-toggle");
+  if (!button) return;
+  const label = searchLabel();
+  if (button.textContent !== label) button.textContent = label;
+  button.classList.toggle("is-filtering", filterCount() > 0);
+  button.setAttribute("aria-expanded", state.filtersOpen ? "true" : "false");
+}
+
 function bindList() {
+  document.getElementById("filter-toggle").addEventListener("click", () => {
+    state.filtersOpen = !state.filtersOpen;
+    document.getElementById("filter-panel").hidden = !state.filtersOpen;
+    paintSearchToggle();
+    if (state.filtersOpen) document.getElementById("filter-company").focus();
+  });
+  document.getElementById("filter-clear").addEventListener("click", () => {
+    state.filters.company = "";
+    state.filters.role = "";
+    state.filters.errorsOnly = false;
+    document.getElementById("filter-company").value = "";
+    document.getElementById("filter-role").value = "";
+    document.getElementById("filter-errors").checked = false;
+    paintRows();
+  });
   document.getElementById("filter-company").addEventListener("input", (event) => {
     state.filters.company = event.target.value;
     paintRows();
@@ -454,6 +501,7 @@ function paintRows() {
   document.getElementById("interview-col").hidden = !onApplied;
   paintInterviewKpis(onApplied);
   document.getElementById("list-title").textContent = { queue: "Queue", completed: "Completed", applied: "Applied" }[state.section] || "Queue";
+  paintSearchToggle();
   const banner = document.getElementById("list-error");
   banner.hidden = !state.queueError;
   banner.textContent = state.queueError;

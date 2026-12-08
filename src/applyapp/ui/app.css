@@ -682,11 +682,16 @@ main {
 
 .list-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.list-title-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  align-items: end;
-  margin-bottom: 12px;
 }
 
 .list-head h2 {
@@ -696,12 +701,26 @@ main {
   font-weight: 600;
 }
 
+.search-toggle.is-filtering {
+  border-color: var(--navy);
+  color: var(--navy);
+  background: #e7eef6;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 14px;
   align-items: end;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
 }
+
+.filters[hidden] { display: none; }
+
+.filters .filter-clear { margin-left: auto; }
 
 .filters label {
   display: flex;
