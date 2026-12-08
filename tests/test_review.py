@@ -266,6 +266,7 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         assert b'class: "danger"' in script
         assert b"Mark pending and run again later" in script
         assert b"Mark first interview" in script
+        assert b"Booked first interview" in script
         assert b"Number of First Interviews" in script
         assert b"First Interview Conversion Rate" in script
         assert b"Refresh" in body

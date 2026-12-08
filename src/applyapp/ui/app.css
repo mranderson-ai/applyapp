@@ -527,6 +527,8 @@ main {
   color: white;
 }
 
+.text-button.booked { background: var(--ready); }
+
 .quiet {
   background: transparent;
   color: var(--ink);

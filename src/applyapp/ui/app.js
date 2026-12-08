@@ -779,8 +779,12 @@ function actionBar(job) {
     mark.addEventListener("click", () => runAction(job.sheet_row, "applied", [mark, interview, back]));
   }
   if (job.section === "applied") {
-    interview = el("button", { type: "button", class: job.interview ? "quiet" : "text-button" }, [
-      job.interview ? "Clear first interview" : "Mark first interview",
+    interview = el("button", {
+      type: "button",
+      class: job.interview ? "text-button booked" : "text-button",
+      "aria-pressed": job.interview ? "true" : "false",
+    }, [
+      job.interview ? "Booked first interview" : "Mark first interview",
     ]);
     interview.addEventListener("click", () => {
       runAction(job.sheet_row, job.interview ? "interview/clear" : "interview", [mark, interview, back]);
