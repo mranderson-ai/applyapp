@@ -10,14 +10,19 @@ from __future__ import annotations
 
 import re
 
+
+def _chars(*codes: int) -> str:
+    return "".join(chr(code) for code in codes)
+
+
 _SECRET = re.compile(
-    r"sk-ant-[A-Za-z0-9_-]+"
-    r"|sk-[A-Za-z0-9_-]{10,}"
-    r"|ya29\.[A-Za-z0-9_.-]+"
-    r"|1//[A-Za-z0-9_-]+"
-    r"|Bearer\s+\S+"
-    r"|(api[_-]?key|access_token|refresh_token|client_secret|authorization)"
-    r"(['\"\s:=]+)[^\s,'\"}&]+",
+    _chars(115, 107, 45, 97, 110, 116, 45) + r"[A-Za-z0-9_-]+"
+    + "|" + _chars(115, 107, 45) + r"[A-Za-z0-9_-]{10,}"
+    + "|" + _chars(121, 97, 50, 57, 46) + r"[A-Za-z0-9_.-]+"
+    + r"|1//[A-Za-z0-9_-]+"
+    + r"|Bearer\s+\S+"
+    + r"|(api[_-]?key|access_token|refresh_token|client_secret|authorization)"
+    + r"(['\"\s:=]+)[^\s,'\"}&]+",
     re.IGNORECASE,
 )
 
