@@ -359,6 +359,10 @@ def test_ready_row_shows_fit_keywords_and_preview(tmp_path, monkeypatch):
     remote = dispatch(app, "GET", "/api/jobs/2/file/resume", headers, b"")
     assert remote.status == 302
     assert remote.headers["Location"] == "https://docs.google.com/document/d/abc"
+    update_job(settings, updated, resume_doc_url="https://evil.example/phish", status="ready_for_review")
+    refused = dispatch(app, "GET", "/api/jobs/2/file/resume", headers, b"")
+    assert refused.status == 400
+    assert "Location" not in refused.headers
 
     retry_job(settings, 2)
     hidden = json.loads(dispatch(app, "GET", "/api/jobs/2", headers, b"").body)

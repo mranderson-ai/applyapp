@@ -23,7 +23,7 @@ from applyapp.google.auth import credentials, token_health
 from applyapp.runner import execute_run, model_checks
 from applyapp.sample import sample_settings
 from applyapp.setup_home import ensure_configured, init_home, needs_interview
-from applyapp.web import serve
+from applyapp.web import hosted_review, serve
 
 logger = logging.getLogger("applyapp")
 
@@ -107,6 +107,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def _open_ui(args: argparse.Namespace) -> int:
     """Serve the review page. An unfinished setup opens sample jobs instead of exiting."""
+    if hosted_review():
+        print("Hosted review uses sample jobs. Your Sheet and jobs.xlsx are not used.")
+        return serve(sample_settings(), port=args.port, open_browser=False, sample=True)
     sample = bool(args.demo) or needs_interview(PROJECT_ROOT / ".env")
     if sample:
         if args.demo:

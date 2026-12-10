@@ -25,10 +25,10 @@ def _write_expired_token(path) -> None:
     path.write_text(
         json.dumps(
             {
-                "token": "ya29.old",
-                "refresh_token": "1//old-refresh",
+                "token": "expired-access-token",
+                "refresh_token": "expired-refresh-token",
                 "client_id": "client.apps.googleusercontent.com",
-                "client_secret": "secret",
+                "client_secret": "test-client-secret",
                 "scopes": SCOPES,
                 "expiry": "2000-01-01T00:00:00Z",
             }
@@ -46,7 +46,7 @@ def _write_client(path) -> None:
                     "project_id": "applyapp",
                     "auth_uri": "https://accounts.google.com/o/oauth2/auth",
                     "token_uri": "https://oauth2.googleapis.com/token",
-                    "client_secret": "secret",
+                    "client_secret": "test-client-secret",
                     "redirect_uris": ["http://localhost"],
                 }
             }
@@ -65,11 +65,11 @@ def test_auth_refresh_rejection_opens_browser_and_saves_a_new_token(monkeypatch,
     _write_client(settings.google_credentials_path)
     monkeypatch.setattr("applyapp.google.auth.Credentials.refresh", _reject_refresh)
     fresh = Credentials(
-        token="ya29.new",
-        refresh_token="1//new-refresh",
+        token="fresh-access-token",
+        refresh_token="fresh-refresh-token",
         token_uri="https://oauth2.googleapis.com/token",
         client_id="client.apps.googleusercontent.com",
-        client_secret="secret",
+        client_secret="test-client-secret",
         scopes=SCOPES,
     )
     opened = {"called": False}
@@ -81,10 +81,10 @@ def test_auth_refresh_rejection_opens_browser_and_saves_a_new_token(monkeypatch,
     monkeypatch.setattr("applyapp.google.auth._run_local_auth", fake_local)
     creds = credentials(settings, interactive=True)
     assert opened["called"]
-    assert creds.refresh_token == "1//new-refresh"
+    assert creds.refresh_token == "fresh-refresh-token"
     saved = json.loads(settings.google_token_path.read_text(encoding="utf-8"))
-    assert saved["refresh_token"] == "1//new-refresh"
-    assert saved["token"] == "ya29.new"
+    assert saved["refresh_token"] == "fresh-refresh-token"
+    assert saved["token"] == "fresh-access-token"
     assert (settings.google_token_path.stat().st_mode & 0o777) == 0o600
 
 
@@ -101,7 +101,7 @@ def test_unattended_refresh_rejection_still_raises(monkeypatch, tmp_path):
     with pytest.raises(RefreshError, match="invalid_grant"):
         credentials(settings)
     saved = json.loads(settings.google_token_path.read_text(encoding="utf-8"))
-    assert saved["refresh_token"] == "1//old-refresh"
+    assert saved["refresh_token"] == "expired-refresh-token"
 
 
 def test_token_health_reports_a_rejected_refresh_without_a_browser(monkeypatch, tmp_path):
@@ -117,7 +117,7 @@ def test_token_health_reports_a_rejected_refresh_without_a_browser(monkeypatch, 
     assert code == "refresh_failed"
     assert "invalid_grant" in detail
     saved = json.loads(settings.google_token_path.read_text(encoding="utf-8"))
-    assert saved["token"] == "ya29.old"
+    assert saved["token"] == "expired-access-token"
 
 
 def test_doctor_inspects_the_token_without_signing_in(monkeypatch, tmp_path, capsys):

@@ -7,7 +7,7 @@ from applyapp.models import FormattedDocument
 
 def _settings(**overrides) -> Settings:
     fields = {
-        "anthropic_api_key": "sk-ant-test",
+        "anthropic_api_key": "anthropic-test-key",
         "anthropic_model": "claude-sonnet-5",
         "openai_api_key": "",
         "llm_provider": "anthropic",
@@ -28,7 +28,7 @@ def test_defaults_follow_anthropic():
     spec = resolve_model(_settings(), "resume")
     assert spec.provider == "anthropic"
     assert spec.model == "claude-sonnet-5"
-    assert spec.api_key == "sk-ant-test"
+    assert spec.api_key == "anthropic-test-key"
     assert spec.base_url == ""
 
 
@@ -50,12 +50,12 @@ def test_step_override_uses_openai_compatible_host():
 
 def test_model_prefix_sets_provider():
     spec = resolve_model(
-        _settings(openai_api_key="sk-openai", format_model="openai:gpt-4.1"),
+        _settings(openai_api_key="openai-test-key", format_model="openai:gpt-4.1"),
         "format",
     )
     assert spec.provider == "openai"
     assert spec.model == "gpt-4.1"
-    assert spec.api_key == "sk-openai"
+    assert spec.api_key == "openai-test-key"
 
 
 def test_step_key_beats_shared_key():
@@ -89,7 +89,7 @@ def test_openai_without_a_model_name_is_an_error():
     settings = _settings(
         anthropic_api_key="",
         llm_provider="openai",
-        openai_api_key="sk-openai",
+        openai_api_key="openai-test-key",
     )
     with pytest.raises(ModelConfigError, match="LLM_MODEL"):
         resolve_model(settings, "analyze")

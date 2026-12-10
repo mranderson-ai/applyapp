@@ -62,7 +62,7 @@ def test_first_run_asks_for_folders_and_models(tmp_path):
             "",
             "y",
             "claude-sonnet-5",
-            "sk-ant-example",
+            "example-anthropic-key",
             "llama3.1",
         ]
     )
@@ -72,7 +72,7 @@ def test_first_run_asks_for_folders_and_models(tmp_path):
     assert "LOCAL_SEED_DIR=" in text
     assert "LOCAL_AGENT_DOCS_DIR=" in text
     assert "Job Roles" in text
-    assert "ANTHROPIC_API_KEY=sk-ant-example" in text
+    assert "ANTHROPIC_API_KEY=example-anthropic-key" in text
     assert "CRITIQUE_MODEL=llama3.1" in text
     assert (tmp_path / "home" / "seeds" / "Human Writings.md").is_file()
     assert (tmp_path / "home" / "seeds" / "Career_Accomplishments_OPTIMIZED.md").is_file()
@@ -83,7 +83,7 @@ def test_first_run_asks_for_folders_and_models(tmp_path):
 def test_a_filled_in_env_skips_the_questions(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text(
-        "ANTHROPIC_API_KEY=sk-ant-example\nGOOGLE_SHEET_ID=sheet\nGOOGLE_SEED_FOLDER_ID=folder\n",
+        "ANTHROPIC_API_KEY=example-anthropic-key\nGOOGLE_SHEET_ID=sheet\nGOOGLE_SEED_FOLDER_ID=folder\n",
         encoding="utf-8",
     )
     assert needs_interview(env_file) is False

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -127,17 +128,23 @@ class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
 
+def hosted_review() -> bool:
+    """True when this process is the published review page, not the desktop server."""
+    return bool(os.environ.get("CURSOR_APP_ID") or os.environ.get("VERCEL"))
+
+
 def bind_server(app: ReviewApp, port: int = 0) -> ReviewServer:
     return ReviewServer(("127.0.0.1", port), handler_for(app))
 
 
 def serve(settings: Settings, *, port: int = 8765, open_browser: bool = True, sample: bool = False) -> int:
     """Block until Ctrl+C. Prints the local URL. Returns a process exit code."""
-    app = ReviewApp(settings, sample=sample)
+    app = ReviewApp(settings, sample=sample or hosted_review())
+    bind = "0.0.0.0" if hosted_review() else "127.0.0.1"
     try:
-        httpd = bind_server(app, port)
+        httpd = ReviewServer((bind, port), handler_for(app))
     except OSError as exc:
-        print(f"Could not listen on 127.0.0.1:{port}: {exc}")
+        print(f"Could not listen on {bind}:{port}: {exc}")
         return 1
     host, bound = httpd.server_address[:2]
     url = f"http://{host}:{bound}/"
@@ -179,8 +186,8 @@ def dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) -> 
     except RuntimeError as exc:
         logger.warning("Review request failed: %s", redact_secrets(str(exc)))
         return _error(400, str(exc))
-    except Exception:
-        logger.exception("Review request failed")
+    except Exception as exc:
+        logger.error("Review request failed: %s", redact_secrets(str(exc)))
         return _error(500, "The review page hit an unexpected error.")
 
 
@@ -289,7 +296,7 @@ def _queue_payload(app: ReviewApp) -> dict:
     try:
         payload = build_queue(app.settings)
     except Exception as exc:
-        logger.exception("Could not read the queue")
+        logger.error("Could not read the queue: %s", redact_secrets(str(exc)))
         queue_label, store_label = source_labels(app.settings)
         payload = {
             "queue": app.settings.job_queue.strip().lower() or "google",
@@ -344,7 +351,7 @@ def _bulk(app: ReviewApp, payload: dict) -> dict:
 
 
 def _start_run(app: ReviewApp, payload: dict) -> HTTPResponse:
-    if app.sample:
+    if app.sample or hosted_review():
         return _error(400, "This is a sample queue. Set up ApplyApp, then run python -m applyapp ui for your own jobs.")
     missing = missing_runtime(app.settings)
     if missing:
@@ -369,32 +376,73 @@ def _open(app: ReviewApp, sheet_row: int, which: str) -> dict:
         result["download"] = f"/api/jobs/{sheet_row}/file/{which}"
     else:
         result["path"] = target.value
-    if sys.platform == "darwin":
-        try:
-            subprocess.run(["/usr/bin/open", target.value], check=True)
-        except (OSError, subprocess.CalledProcessError):
-            logger.warning("Could not open the %s file for row %s", which, sheet_row)
-        else:
+    if sys.platform == "darwin" and target.kind in {"file", "directory"}:
+        opened = _open_local(app, target.value)
+        if opened:
             result["opened"] = True
+        else:
+            logger.warning("Could not open the %s file for row %s", which, sheet_row)
     return result
+
+
+def _open_local(app: ReviewApp, value: str) -> bool:
+    """Open a file inside the output folder. Never a URL, and never an option string."""
+    root = app.settings.local_output_dir.strip()
+    if not root:
+        return False
+    try:
+        path = Path(value).expanduser().resolve()
+        root_path = Path(root).expanduser().resolve()
+    except OSError:
+        return False
+    if not path.is_relative_to(root_path):
+        return False
+    try:
+        subprocess.run(["/usr/bin/open", "--", str(path)], check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return True
 
 
 def _download(app: ReviewApp, sheet_row: int, which: str) -> HTTPResponse:
     target = resolve_target(app.settings, sheet_row, which)
     if target.kind == "https":
-        return HTTPResponse(status=302, body=b"", content_type="text/plain; charset=utf-8", headers={"Location": target.value})
+        location = _google_doc_url(target.value)
+        if not location:
+            raise ValueError("That link cannot be opened from this page.")
+        return HTTPResponse(status=302, body=b"", content_type="text/plain; charset=utf-8", headers={"Location": location})
     if target.kind != "file":
         raise LookupError("That file is not on this computer.")
     path = Path(target.value)
     if path.stat().st_size > _MAX_FILE:
         raise ValueError("That file is too large to download from the review page.")
-    filename = target.filename.replace('"', "")
+    filename = _download_name(target.filename)
     return HTTPResponse(
         status=200,
         body=path.read_bytes(),
         content_type=_DOCX,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _google_doc_url(url: str) -> str:
+    """A redirect target for Docs and Drive only. Any other address stays off Location."""
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if parsed.scheme != "https" or not host or parsed.username or parsed.password:
+        return ""
+    if any(ord(char) < 32 for char in url):
+        return ""
+    allowed = host in {"docs.google.com", "drive.google.com"} or host.endswith(".googleusercontent.com")
+    if not allowed:
+        return ""
+    return url
+
+
+def _download_name(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "", name or "")
+    cleaned = cleaned.strip("._")[:120]
+    return cleaned or "document.docx"
 
 
 def _static(name: str) -> HTTPResponse:
@@ -437,17 +485,32 @@ def _request_path(target: str) -> str:
 
 
 def _host_ok(headers) -> bool:
+    if hosted_review():
+        return True
     host = str(headers.get("Host") or "")
     hostname = host.split(":")[0].strip("[]").lower()
     return hostname in {"127.0.0.1", "localhost"}
 
 
 def _origin_ok(headers) -> bool:
+    if hosted_review():
+        return _same_site(headers)
     origin = headers.get("Origin")
     if not origin:
         return True
     hostname = (urlparse(str(origin)).hostname or "").lower()
     return hostname in {"127.0.0.1", "localhost"}
+
+
+def _same_site(headers) -> bool:
+    """Posted from this page. Do not compare Origin with Host; the host rewrites Host."""
+    site = headers.get("Sec-Fetch-Site")
+    if site is None:
+        origin = headers.get("Origin")
+        if origin is None:
+            return False
+        return str(origin).strip().lower() not in {"", "null"}
+    return str(site).strip().lower() in {"same-origin", "none"}
 
 
 def _require_json(headers) -> None:

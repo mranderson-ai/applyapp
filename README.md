@@ -154,7 +154,7 @@ A model value may include a provider prefix: `CRITIQUE_MODEL=openai:llama3.1`.
 Claude writes, a local model critiques:
 
 ```bash
-ANTHROPIC_API_KEY=sk-ant-...
+ANTHROPIC_API_KEY=your-anthropic-key
 ANTHROPIC_MODEL=claude-sonnet-5
 CRITIQUE_PROVIDER=openai
 CRITIQUE_MODEL=llama3.1
