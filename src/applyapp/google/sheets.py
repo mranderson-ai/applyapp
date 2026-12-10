@@ -40,10 +40,16 @@ APPLIED_NOTE = "Yes after you submit this application yourself. ApplyApp does no
 INTERVIEW_HEADER = "First Interview"
 INTERVIEW_HEADERS = ("first interview", "interview")
 INTERVIEW_MARK = "Yes"
-INTERVIEW_NOTE = "Yes after this application books a first interview. ApplyApp does not book it."
+INTERVIEW_NO = "No"
+INTERVIEW_NOTE = (
+    "Yes when this application books a first interview. "
+    "No when it does not, including a rejection. Leave the cell blank until you know. "
+    "ApplyApp does not book it."
+)
 PENDING_STATUSES = {"", "pending", "processing"}  # processing = reclaim after a crash
 _APPLIED_YES = {"yes", "y", "true", "applied"}
 _INTERVIEW_YES = {"yes", "y", "true"}
+_INTERVIEW_NO = {"no", "n", "false"}
 
 
 def _sheet_id(settings: Settings) -> str:
@@ -80,7 +86,17 @@ def cell_is_applied(value: str) -> bool:
 
 def cell_is_interview(value: str) -> bool:
     """True when the First Interview cell means this application booked one."""
-    return _norm(value) in _INTERVIEW_YES
+    return interview_mark(value) == "yes"
+
+
+def interview_mark(value: str) -> str:
+    """`yes`, `no`, or blank. Blank includes TBD and an empty cell."""
+    norm = _norm(value)
+    if norm in _INTERVIEW_YES:
+        return "yes"
+    if norm in _INTERVIEW_NO:
+        return "no"
+    return ""
 
 
 def _a1(col_index: int, row: int) -> str:

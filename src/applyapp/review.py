@@ -16,7 +16,7 @@ from applyapp.config import Settings
 from applyapp.coverage import keyword_coverage
 from applyapp.models import JobRow
 from applyapp.posting import validate_public_url
-from applyapp.google.sheets import cell_is_applied, cell_is_interview
+from applyapp.google.sheets import cell_is_applied, cell_is_interview, interview_mark
 from applyapp.queue import fetch_all_jobs, job_by_row, jobs_path, section_for
 from applyapp.runs import record_for_job
 
@@ -181,6 +181,7 @@ def _summary(job: JobRow, *, status: str, has_record: bool, record: dict | None 
         "has_record": has_record,
         "applied": cell_is_applied(job.applied) or status == "applied",
         "interview": cell_is_interview(job.interview),
+        "interview_mark": interview_mark(job.interview),
         "section": section_for(job),
         "keywords": _keyword_brief(record) if record else None,
         "fit": _fit_brief(record) if record else None,

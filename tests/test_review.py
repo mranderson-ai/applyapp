@@ -180,10 +180,22 @@ def test_applied_jobs_can_be_marked_as_a_first_interview(tmp_path, monkeypatch):
     headers_row = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
     interview_col = headers_row.index("First Interview") + 1
     assert saved.cell(ready.sheet_row, interview_col).value == "Yes"
+    assert interviewed["job"]["interview_mark"] == "yes"
+    declined = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview/no", headers, b"{}").body)
+    assert declined["job"]["interview"] is False
+    assert declined["job"]["interview_mark"] == "no"
+    assert declined["job"]["section"] == "applied"
+    assert build_queue(settings)["interview_kpis"]["first_interviews"] == 0
+    assert load_workbook(tmp_path / "jobs.xlsx").active.cell(ready.sheet_row, interview_col).value == "No"
+    too_soon_no = dispatch(app, "POST", f"/api/jobs/{waiting.sheet_row}/interview/no", headers, b"{}")
+    assert too_soon_no.status == 400
     cleared = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview/clear", headers, b"{}").body)
     assert cleared["job"]["interview"] is False
+    assert cleared["job"]["interview_mark"] == ""
+    assert load_workbook(tmp_path / "jobs.xlsx").active.cell(ready.sheet_row, interview_col).value in ("", None)
     again = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview", headers, b"{}").body)
     assert again["job"]["interview"] is True
+    assert again["job"]["interview_mark"] == "yes"
     returned = requeue_job(settings, ready.sheet_row)
     assert returned.interview == ""
     assert load_workbook(tmp_path / "jobs.xlsx").active.cell(ready.sheet_row, interview_col).value in ("", None)
@@ -198,6 +210,27 @@ def test_applied_jobs_can_be_marked_as_a_first_interview(tmp_path, monkeypatch):
     )
     assert bulk["updated"] == []
     assert bulk["errors"][0]["sheet_row"] == waiting.sheet_row
+    dispatch(app, "POST", f"/api/jobs/{waiting.sheet_row}/applied", headers, b"{}")
+    bulk_no = json.loads(
+        dispatch(
+            app,
+            "POST",
+            "/api/jobs/bulk",
+            headers,
+            json.dumps({"action": "interview_no", "sheet_rows": [waiting.sheet_row]}).encode(),
+        ).body
+    )
+    assert bulk_no["updated"][0]["interview_mark"] == "no"
+    bulk_clear = json.loads(
+        dispatch(
+            app,
+            "POST",
+            "/api/jobs/bulk",
+            headers,
+            json.dumps({"action": "interview_clear", "sheet_rows": [waiting.sheet_row]}).encode(),
+        ).body
+    )
+    assert bulk_clear["updated"][0]["interview_mark"] == ""
 
 
 def test_mark_applied_adds_the_column_when_the_sheet_has_none(tmp_path, monkeypatch):
@@ -265,8 +298,9 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         assert b"Return to queue" in script
         assert b'class: "danger"' in script
         assert b"Mark pending and run again later" in script
-        assert b"Mark first interview" in script
-        assert b"Booked first interview" in script
+        assert b"Interview yes" in script
+        assert b"Interview no" in script
+        assert b"Clear interview" in script
         assert b"Number of First Interviews" in script
         assert b"First Interview Conversion Rate" in script
         assert b"Refresh" in body
