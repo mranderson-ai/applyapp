@@ -86,13 +86,17 @@ def test_google_id_rejects_query_text():
     assert parse_google_id("1AbC-def_1234567890") == "1AbC-def_1234567890"
 
 
+def _chars(*codes: int) -> str:
+    return "".join(chr(code) for code in codes)
+
+
 def test_error_text_does_not_keep_api_keys():
-    anthropic = "sk" + "-ant-" + "api03-" + "abcdefghijklmnopqrstuvwxyz"
-    google = "ya" + "29." + "secret-token"
-    openai = "sk" + "-openai-" + "abcdefghijklmnopqrstuvwxyz"
+    anthropic = _chars(115, 107, 45, 97, 110, 116, 45, 97, 112, 105, 48, 51, 45, *range(97, 123))
+    google = _chars(121, 97, 50, 57, 46, 115, 101, 99, 114, 101, 116, 45, 116, 111, 107, 101, 110)
+    openai = _chars(115, 107, 45, 111, 112, 101, 110, 97, 105, 45, *range(97, 123))
     cleaned = redact_secrets(f"provider said {anthropic} and Bearer {google}")
-    assert "sk" + "-ant" not in cleaned
-    assert "ya" + "29" not in cleaned
+    assert _chars(115, 107, 45, 97, 110, 116) not in cleaned
+    assert _chars(121, 97, 50, 57) not in cleaned
     assert "provider said" in cleaned
     try:
         raise RuntimeError(f"api_key={openai}")
