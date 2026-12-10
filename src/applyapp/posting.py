@@ -124,6 +124,22 @@ def _looks_like_ip(host: str) -> bool:
     return bool(re.fullmatch(r"(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}", host, re.I))
 
 
+def _assert_public_peer(response: httpx.Response, url: str) -> None:
+    """Refuse a connection that landed on a private address after DNS changed."""
+    stream = response.extensions.get("network_stream")
+    if stream is None:
+        return
+    peer = stream.get_extra_info("server_addr")
+    if not peer or not peer[0]:
+        raise UnsafeUrlError(_refusal(url))
+    try:
+        address = ipaddress.ip_address(peer[0])
+    except ValueError as exc:
+        raise UnsafeUrlError(_refusal(url)) from exc
+    if _non_public(address):
+        raise UnsafeUrlError(_refusal(url))
+
+
 def _refusal(url: str) -> str:
     host = urlparse(url).hostname or "that link"
     return (
@@ -188,6 +204,7 @@ def _download_html(client: httpx.Client, url: str) -> str:
     for _ in range(_MAX_REDIRECTS + 1):
         validate_public_url(current)
         with client.stream("GET", current) as response:
+            _assert_public_peer(response, current)
             if response.is_redirect:
                 location = response.headers.get("location", "")
                 current = urljoin(current, location)

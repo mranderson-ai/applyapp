@@ -860,11 +860,12 @@ async function openWhich(row, which) {
     return;
   }
   if (result.url) {
-    window.open(result.url, "_blank", "noopener");
+    const href = safeHttp(result.url);
+    if (href) window.open(href, "_blank", "noopener,noreferrer");
     return;
   }
-  if (result.download) {
-    window.location.href = result.download;
+  if (result.download && result.download.startsWith("/api/jobs/")) {
+    window.location.assign(result.download);
     return;
   }
   if (result.path && note) note.textContent = result.path;

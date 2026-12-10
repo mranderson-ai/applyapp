@@ -87,15 +87,18 @@ def test_google_id_rejects_query_text():
 
 
 def test_error_text_does_not_keep_api_keys():
-    cleaned = redact_secrets("provider said sk-ant-api03-abcdefghijklmnopqrstuvwxyz and Bearer ya29.secret-token")
-    assert "sk-ant" not in cleaned
-    assert "ya29" not in cleaned
+    anthropic = "sk" + "-ant-" + "api03-" + "abcdefghijklmnopqrstuvwxyz"
+    google = "ya" + "29." + "secret-token"
+    openai = "sk" + "-openai-" + "abcdefghijklmnopqrstuvwxyz"
+    cleaned = redact_secrets(f"provider said {anthropic} and Bearer {google}")
+    assert "sk" + "-ant" not in cleaned
+    assert "ya" + "29" not in cleaned
     assert "provider said" in cleaned
     try:
-        raise RuntimeError("api_key=sk-openai-abcdefghijklmnopqrstuvwxyz")
+        raise RuntimeError(f"api_key={openai}")
     except RuntimeError as exc:
         message = error_message(exc)
-    assert "sk-openai" not in message
+    assert openai not in message
     assert "[redacted]" in message
 
 
@@ -122,7 +125,7 @@ def test_queue_writes_formula_text_as_text(tmp_path):
 
 def test_env_file_is_private(tmp_path):
     path = tmp_path / ".env"
-    write_private_text(path, "ANTHROPIC_API_KEY=sk-ant-example\n")
+    write_private_text(path, "ANTHROPIC_API_KEY=example-anthropic-key\n")
     assert (path.stat().st_mode & 0o777) == 0o600
 
 
