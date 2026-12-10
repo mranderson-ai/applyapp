@@ -529,6 +529,12 @@ main {
 
 .text-button.booked { background: var(--ready); }
 
+.text-button.declined { background: var(--error); }
+
+.quiet.declined { color: var(--error); border-color: #e4c3b4; }
+
+.status.declined { color: var(--error); }
+
 .quiet {
   background: transparent;
   color: var(--ink);
@@ -560,6 +566,9 @@ main {
 }
 
 .quiet:disabled, .text-button:disabled, .danger:disabled { opacity: 0.45; cursor: default; }
+
+.text-button[aria-pressed="true"],
+.quiet[aria-pressed="true"] { cursor: default; }
 
 .proof {
   display: grid;
@@ -778,6 +787,20 @@ main {
   width: 100%;
   border-collapse: collapse;
 }
+
+.interview-choice {
+  font: inherit;
+  font-weight: 700;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.interview-choice.yes { color: var(--ready); border-color: #b7d4c4; }
+
+.interview-choice.no { color: var(--error); border-color: #e4c3b4; }
 
 .job-table th,
 .job-table td {

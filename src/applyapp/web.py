@@ -23,7 +23,15 @@ from urllib.parse import parse_qs, unquote, urlparse
 from applyapp.config import Settings
 from applyapp.errors import redact_secrets
 from applyapp.posting import UnsafeUrlError
-from applyapp.queue import append_job, clear_interview, mark_applied, mark_interview, requeue_job, retry_job
+from applyapp.queue import (
+    append_job,
+    clear_interview,
+    decline_interview,
+    mark_applied,
+    mark_interview,
+    requeue_job,
+    retry_job,
+)
 from applyapp.review import build_job, build_queue, resolve_target, source_labels
 from applyapp.runner import RunResult, execute_run, missing_runtime
 
@@ -35,6 +43,7 @@ _JOB = re.compile(r"^/api/jobs/(\d+)$")
 _JOB_RETRY = re.compile(r"^/api/jobs/(\d+)/retry$")
 _JOB_APPLIED = re.compile(r"^/api/jobs/(\d+)/applied$")
 _JOB_INTERVIEW_CLEAR = re.compile(r"^/api/jobs/(\d+)/interview/clear$")
+_JOB_INTERVIEW_NO = re.compile(r"^/api/jobs/(\d+)/interview/no$")
 _JOB_INTERVIEW = re.compile(r"^/api/jobs/(\d+)/interview$")
 _JOB_REQUEUE = re.compile(r"^/api/jobs/(\d+)/requeue$")
 _JOB_OPEN = re.compile(r"^/api/jobs/(\d+)/open/(resume|cover|qa|folder)$")
@@ -278,6 +287,10 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         if match:
             clear_interview(app.settings, int(match.group(1)))
             return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_INTERVIEW_NO.fullmatch(path)
+        if match:
+            decline_interview(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
         match = _JOB_INTERVIEW.fullmatch(path)
         if match:
             mark_interview(app.settings, int(match.group(1)))
@@ -317,8 +330,8 @@ def _queue_payload(app: ReviewApp) -> dict:
 
 def _bulk(app: ReviewApp, payload: dict) -> dict:
     action = str(payload.get("action") or "")
-    if action not in {"requeue", "applied", "interview"}:
-        raise ValueError("Choose return to queue, mark applied, or mark first interview.")
+    if action not in {"requeue", "applied", "interview", "interview_no", "interview_clear"}:
+        raise ValueError("Choose return to queue, mark applied, interview yes, interview no, or clear interview.")
     rows = payload.get("sheet_rows")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Choose at least one job.")
@@ -339,6 +352,10 @@ def _bulk(app: ReviewApp, payload: dict) -> dict:
                 requeue_job(app.settings, raw)
             elif action == "interview":
                 mark_interview(app.settings, raw)
+            elif action == "interview_no":
+                decline_interview(app.settings, raw)
+            elif action == "interview_clear":
+                clear_interview(app.settings, raw)
             else:
                 mark_applied(app.settings, raw)
         except KeyError:

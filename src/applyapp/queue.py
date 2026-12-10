@@ -142,29 +142,33 @@ def mark_applied(settings: Settings, sheet_row: int) -> JobRow:
 
 def mark_interview(settings: Settings, sheet_row: int) -> JobRow:
     """Write Yes in First Interview. Only a job the person already applied to."""
+    return _set_interview(settings, sheet_row, gsheets.INTERVIEW_MARK)
+
+
+def decline_interview(settings: Settings, sheet_row: int) -> JobRow:
+    """Write No in First Interview. Only a job the person already applied to."""
+    return _set_interview(settings, sheet_row, gsheets.INTERVIEW_NO)
+
+
+def clear_interview(settings: Settings, sheet_row: int) -> JobRow:
+    """Clear First Interview on an applied row."""
+    return _set_interview(settings, sheet_row, "")
+
+
+def _set_interview(settings: Settings, sheet_row: int, value: str) -> JobRow:
     job = job_by_row(settings, sheet_row)
     if job is None:
         raise KeyError(sheet_row)
     if section_for(job) != "applied":
         raise ValueError("Mark a first interview on a job you have already applied to.")
+    if not value and job.interview_col is None:
+        return job
     if job.interview_col is None:
         _ensure_interview_column(settings)
         job = job_by_row(settings, sheet_row)
         if job is None or job.interview_col is None:
             raise RuntimeError("The queue has no First Interview column.")
-    return update_job(settings, job, interview=gsheets.INTERVIEW_MARK)
-
-
-def clear_interview(settings: Settings, sheet_row: int) -> JobRow:
-    """Clear First Interview on an applied row."""
-    job = job_by_row(settings, sheet_row)
-    if job is None:
-        raise KeyError(sheet_row)
-    if section_for(job) != "applied":
-        raise ValueError("Mark a first interview on a job you have already applied to.")
-    if job.interview_col is None:
-        return job
-    return update_job(settings, job, interview="")
+    return update_job(settings, job, interview=value)
 
 
 def requeue_job(settings: Settings, sheet_row: int) -> JobRow:
