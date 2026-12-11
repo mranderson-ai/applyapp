@@ -20,8 +20,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from applyapp.config import Settings
+from applyapp.account import apply_api_key, apply_step, build_account, collect_notices
+from applyapp.config import PROJECT_ROOT, Settings
 from applyapp.errors import redact_secrets
+from applyapp.google.auth import credentials
 from applyapp.posting import UnsafeUrlError
 from applyapp.queue import (
     append_job,
@@ -126,10 +128,13 @@ class RunSupervisor:
 
 
 class ReviewApp:
-    def __init__(self, settings: Settings, *, sample: bool = False) -> None:
+    def __init__(self, settings: Settings, *, sample: bool = False, env_path: Path | None = None) -> None:
         self.settings = settings
         self.sample = sample
+        self.env_path = env_path if env_path is not None else PROJECT_ROOT / ".env"
         self.supervisor = RunSupervisor()
+        self._google_guard = threading.Lock()
+        self.google_sign_in = {"running": False, "error": "", "message": ""}
 
 
 class ReviewServer(ThreadingHTTPServer):
@@ -251,6 +256,8 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         return _static(path[1:])
     if method == "GET" and path == "/api/queue":
         return _json(200, _queue_payload(app))
+    if method == "GET" and path == "/api/account":
+        return _json(200, _account_payload(app))
     if method == "GET" and path == "/api/activity":
         return _json(200, app.supervisor.activity(_since(target)))
     match = _JOB.fullmatch(path)
@@ -273,6 +280,16 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
             return _json(201, build_job(app.settings, job.sheet_row)["job"])
         if path == "/api/run":
             return _start_run(app, payload)
+        if path == "/api/account/google":
+            return _json(202, _start_google_sign_in(app))
+        if path == "/api/account/key":
+            _refuse_sample(app)
+            app.settings = apply_api_key(app.settings, app.env_path, str(payload.get("id") or ""), payload.get("api_key"))
+            return _json(200, _account_payload(app))
+        if path == "/api/account/step":
+            _refuse_sample(app)
+            app.settings = apply_step(app.settings, app.env_path, str(payload.get("step") or ""), payload)
+            return _json(200, _account_payload(app))
         if path == "/api/jobs/bulk":
             return _json(200, _bulk(app, payload))
         match = _JOB_RETRY.fullmatch(path)
@@ -303,6 +320,51 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         if match:
             return _json(200, _open(app, int(match.group(1)), match.group(2)))
     return _error(404, "Not found.")
+
+
+def _account_payload(app: ReviewApp) -> dict:
+    if app.sample or hosted_review():
+        payload = build_account(app.settings, sample=True)
+    else:
+        last = (app.supervisor.status().get("last") or {}).get("message") or ""
+        payload = build_account(app.settings, collect_notices(app.settings, str(last)))
+    with app._google_guard:
+        payload["google_sign_in"] = dict(app.google_sign_in)
+    return payload
+
+
+def _refuse_sample(app: ReviewApp) -> None:
+    if app.sample or hosted_review():
+        raise RuntimeError("This sample page cannot change sign-ins or models. Open your own queue with python -m applyapp ui.")
+
+
+def _start_google_sign_in(app: ReviewApp) -> dict:
+    """Open the existing browser sign-in. The 7:00 run never calls this."""
+    _refuse_sample(app)
+    from applyapp.queue import needs_google
+
+    if not needs_google(app.settings):
+        raise RuntimeError("Google is not used. The queue and the files are on this computer.")
+    with app._google_guard:
+        if app.google_sign_in["running"]:
+            return {"started": False, "running": True, "message": "Google sign-in is already open."}
+        app.google_sign_in = {"running": True, "error": "", "message": "Waiting for Google sign-in."}
+    thread = threading.Thread(target=_google_sign_in, args=(app,), name="applyapp-google-auth", daemon=True)
+    thread.start()
+    return {"started": True, "running": True, "message": "Waiting for Google sign-in."}
+
+
+def _google_sign_in(app: ReviewApp) -> None:
+    try:
+        credentials(app.settings, interactive=True)
+    except Exception as exc:
+        logger.exception("Google sign-in failed")
+        message = redact_secrets(str(exc))[:500] or "Google sign-in failed."
+        with app._google_guard:
+            app.google_sign_in = {"running": False, "error": message, "message": ""}
+        return
+    with app._google_guard:
+        app.google_sign_in = {"running": False, "error": "", "message": "Google sign-in saved a new token."}
 
 
 def _queue_payload(app: ReviewApp) -> dict:
