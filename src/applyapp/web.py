@@ -16,6 +16,7 @@ import sys
 import threading
 import webbrowser
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -140,6 +141,69 @@ class ReviewServer(ThreadingHTTPServer):
 def hosted_review() -> bool:
     """True when this process is the published review page, not the desktop server."""
     return bool(os.environ.get("CURSOR_APP_ID") or os.environ.get("VERCEL"))
+
+
+_hosted_app: ReviewApp | None = None
+
+
+def hosted_review_app() -> ReviewApp:
+    """The published page. One sample queue per process, never the user's files."""
+    global _hosted_app
+    if _hosted_app is None:
+        from applyapp.sample import sample_settings
+
+        _hosted_app = ReviewApp(sample_settings(), sample=True)
+    return _hosted_app
+
+
+class _WsgiHeaders:
+    """WSGI environ as the header mapping `dispatch` already uses."""
+
+    def __init__(self, environ: dict) -> None:
+        values: dict[str, str] = {}
+        for key, value in environ.items():
+            if not isinstance(key, str) or not key.startswith("HTTP_"):
+                continue
+            values[key[5:].replace("_", "-").lower()] = str(value)
+        if environ.get("CONTENT_TYPE"):
+            values["content-type"] = str(environ["CONTENT_TYPE"])
+        if environ.get("CONTENT_LENGTH") not in (None, ""):
+            values["content-length"] = str(environ["CONTENT_LENGTH"])
+        self._values = values
+
+    def get(self, name: str, default=None):
+        if name is None:
+            return default
+        return self._values.get(str(name).lower(), default)
+
+
+def app(environ, start_response):
+    """WSGI callable the publish host loads. Sample jobs only."""
+    method = str(environ.get("REQUEST_METHOD") or "GET")
+    path = str(environ.get("PATH_INFO") or "/")
+    query = str(environ.get("QUERY_STRING") or "")
+    target = f"{path}?{query}" if query else path
+    try:
+        length = int(environ.get("CONTENT_LENGTH") or 0)
+    except (TypeError, ValueError):
+        length = 0
+    if length < 0:
+        length = 0
+    stream = environ.get("wsgi.input")
+    body = stream.read(length) if stream is not None and length else b""
+    response = dispatch(hosted_review_app(), method, target, _WsgiHeaders(environ), body)
+    try:
+        reason = HTTPStatus(response.status).phrase
+    except ValueError:
+        reason = "Error"
+    header_items = [
+        ("Content-Type", response.content_type),
+        ("Content-Length", str(len(response.body))),
+    ]
+    header_items.extend(_SECURITY.items())
+    header_items.extend(response.headers.items())
+    start_response(f"{response.status} {reason}", header_items)
+    return [response.body]
 
 
 def bind_server(app: ReviewApp, port: int = 0) -> ReviewServer:
