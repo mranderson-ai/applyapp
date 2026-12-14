@@ -17,6 +17,7 @@ const state = {
   detailRow: null,
   queueError: "",
   sample: false,
+  account: null,
   filters: { company: "", role: "", errorsOnly: false },
   filtersOpen: false,
   checked: new Set(),
@@ -33,11 +34,13 @@ document.getElementById("refresh-button").addEventListener("click", () => refres
 document.getElementById("menu-queue").addEventListener("click", () => showSection("queue"));
 document.getElementById("menu-completed").addEventListener("click", () => showSection("completed"));
 document.getElementById("menu-applied").addEventListener("click", () => showSection("applied"));
+document.getElementById("menu-account").addEventListener("click", () => showSection("account"));
 window.addEventListener("hashchange", applyHash);
 
 refresh();
 
 function readHash() {
+  if (location.hash === "#account") return { section: "account", row: null };
   const match = /^#(?:(queue|completed|applied)(?:\/(\d+))?|(\d+))$/.exec(location.hash);
   if (!match) return { section: null, row: null };
   if (match[3]) return { section: null, row: Number(match[3]) };
@@ -45,7 +48,9 @@ function readHash() {
 }
 
 function writeHash() {
-  const next = state.selected ? `#${state.section}/${state.selected}` : `#${state.section}`;
+  const next = state.section === "account"
+    ? "#account"
+    : (state.selected ? `#${state.section}/${state.selected}` : `#${state.section}`);
   if (location.hash !== next) location.hash = next;
 }
 
@@ -58,12 +63,18 @@ function showSection(section) {
   state.checked.clear();
   writeHash();
   renderMenu();
-  renderList();
+  renderMain();
 }
 
 function applyHash() {
   const hashed = readHash();
   if (hashed.section) state.section = hashed.section;
+  if (hashed.section === "account") {
+    state.selected = null;
+    renderMenu();
+    renderAccount();
+    return;
+  }
   if (hashed.row) {
     const job = state.jobs.find((item) => item.sheet_row === hashed.row);
     if (job) state.section = job.section;
@@ -77,7 +88,7 @@ function applyHash() {
     state.detailRow = null;
   }
   renderMenu();
-  renderList();
+  renderMain();
 }
 
 async function onAdd(event) {
@@ -150,25 +161,34 @@ async function refresh() {
       state.seenRevision = during.revision || baseline.revision || 0;
     }
     state.jobs = data.jobs || [];
+    state.account = await api("/api/account").catch(() => state.account);
     const hashed = readHash();
-    const open = state.jobs.find((job) => job.sheet_row === state.selected);
-    if (open && open.section) {
-      state.section = open.section;
-    } else if (!state.selected) {
-      if (hashed.section) state.section = hashed.section;
-      if (hashed.row) {
-        const hashedJob = state.jobs.find((job) => job.sheet_row === hashed.row);
-        if (hashedJob) state.section = hashedJob.section;
+    let open = null;
+    if (hashed.section === "account") {
+      state.section = "account";
+      state.selected = null;
+    } else {
+      open = state.jobs.find((job) => job.sheet_row === state.selected);
+      if (open && open.section) {
+        state.section = open.section;
+      } else if (!state.selected) {
+        if (hashed.section) state.section = hashed.section;
+        if (hashed.row) {
+          const hashedJob = state.jobs.find((job) => job.sheet_row === hashed.row);
+          if (hashedJob) state.section = hashedJob.section;
+        }
       }
     }
     renderChrome(data);
     renderMenu();
-    if (open && open.section) writeHash();
-    if (!state.selected && hashed.row && state.jobs.some((job) => job.sheet_row === hashed.row)) {
+    if (state.section !== "account" && open && open.section) writeHash();
+    if (state.section !== "account" && !state.selected && hashed.row && state.jobs.some((job) => job.sheet_row === hashed.row)) {
       selectRow(hashed.row);
     }
     const selected = state.jobs.find((job) => job.sheet_row === state.selected);
-    if (state.selected && !selected) {
+    if (state.section === "account") {
+      renderAccount();
+    } else if (state.selected && !selected) {
       state.selected = null;
       state.detailStamp = "";
       renderList();
@@ -263,12 +283,212 @@ function renderMenu() {
   ["queue", "completed", "applied"].forEach((section) => {
     const button = document.getElementById(`menu-${section}`);
     document.getElementById(`count-${section}`).textContent = String(counts[section]);
-    const selected = state.section === section;
-    button.classList.toggle("is-selected", selected);
-    if (selected) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
+    markMenu(button, state.section === section);
   });
+  const attention = state.account && state.account.attention ? String(state.account.attention) : "";
+  const accountCount = document.getElementById("count-account");
+  accountCount.textContent = attention;
+  accountCount.classList.toggle("attention", Boolean(attention));
+  markMenu(document.getElementById("menu-account"), state.section === "account");
+  document.querySelector("header h1").textContent = state.section === "account" ? "Account" : "Review";
   document.getElementById("run-form").hidden = state.section !== "queue";
+}
+
+function markMenu(button, selected) {
+  button.classList.toggle("is-selected", selected);
+  if (selected) button.setAttribute("aria-current", "page");
+  else button.removeAttribute("aria-current");
+}
+
+function renderMain() {
+  if (state.section === "account") renderAccount();
+  else renderList();
+}
+
+const STATUS_WORD = {
+  ok: "Ready",
+  error: "Error",
+  needs_update: "Needs update",
+  unused: "Not used",
+};
+
+function statusTone(status) {
+  if (status === "ok") return "ready_for_review";
+  if (status === "needs_update") return "pending";
+  if (status === "unused") return "applied";
+  return "error";
+}
+
+function renderAccount() {
+  const main = document.getElementById("detail");
+  main.dataset.view = "account";
+  const account = state.account;
+  if (!account) {
+    main.replaceChildren(el("p", { class: "empty" }, ["The account page could not be loaded."]));
+    return;
+  }
+  const page = el("div", { class: "account" });
+  page.append(el("p", { class: "note" }, [
+    account.sample
+      ? "This is the sample queue. Sign-ins and model changes open with your own queue."
+      : "Sign-ins used by a run, and the model on each step. A key is never shown back on this page.",
+  ]));
+  const signIn = account.google_sign_in || {};
+  if (signIn.running || signIn.error || signIn.message) {
+    page.append(el("p", { id: "google-sign-in-status", class: signIn.error ? "banner error" : "note", role: "status" }, [
+      signIn.error || signIn.message || "Waiting for Google sign-in.",
+    ]));
+  }
+  page.append(el("h2", { class: "account-heading" }, ["Sign-ins"]));
+  (account.auths || []).forEach((auth) => page.append(authCard(auth, account.updates_enabled)));
+  page.append(el("h2", { class: "account-heading" }, ["Workflow models"]));
+  (account.steps || []).forEach((step) => page.append(stepCard(step, account.updates_enabled)));
+  main.replaceChildren(page);
+  if (signIn.running) window.setTimeout(pollGoogleSignIn, 1500);
+}
+
+function authCard(auth, enabled) {
+  const card = el("section", { class: "card account-card" });
+  const head = el("div", { class: "title-row" });
+  head.append(el("h2", {}, [auth.name]));
+  head.append(el("p", { class: `status ${statusTone(auth.status)}` }, [
+    STATUS_WORD[auth.status] || auth.status,
+  ]));
+  card.append(head);
+  card.append(el("p", {}, [auth.detail || ""]));
+  if ((auth.steps || []).length) card.append(el("p", { class: "meta" }, [`Used by ${auth.steps.join(", ")}`]));
+  (auth.workflow_errors || []).forEach((message) => {
+    card.append(el("p", { class: "banner error" }, [message]));
+  });
+  if (enabled && auth.can_update && auth.kind === "google") {
+    const button = el("button", { type: "button", class: "text-button" }, [auth.update_label || "Update Google sign-in"]);
+    button.addEventListener("click", () => updateGoogle(button));
+    card.append(button);
+  }
+  if (enabled && auth.can_update && auth.kind === "api_key") {
+    card.append(keyForm(auth));
+  }
+  return card;
+}
+
+function keyForm(auth) {
+  const form = el("form", { class: "account-form" });
+  const label = el("label", {}, ["New key"]);
+  const input = el("input", { type: "password", name: "api_key", autocomplete: "new-password" });
+  label.append(input);
+  const button = el("button", { type: "submit", class: "text-button" }, [auth.update_label || "Replace key"]);
+  const error = el("p", { class: "form-error account-error", role: "alert" });
+  form.append(label, button, error);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    button.disabled = true;
+    try {
+      state.account = await api("/api/account/key", {
+        method: "POST",
+        body: JSON.stringify({ id: auth.id, api_key: input.value }),
+      });
+      input.value = "";
+      renderAccount();
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return form;
+}
+
+function stepCard(step, enabled) {
+  const card = el("section", { class: "card account-card" });
+  const head = el("div", { class: "title-row" });
+  head.append(el("h2", {}, [step.label]));
+  head.append(el("p", { class: `status ${statusTone(step.status)}` }, [
+    STATUS_WORD[step.status] || step.status,
+  ]));
+  card.append(head);
+  card.append(el("p", { class: "meta" }, [step.label_line || ""]));
+  if (step.detail) card.append(el("p", { class: "banner error" }, [step.detail]));
+  if (enabled) card.append(stepForm(step));
+  return card;
+}
+
+function stepForm(step) {
+  const form = el("form", { class: "account-form" });
+  const provider = el("select", { name: "provider" });
+  ["anthropic", "openai"].forEach((name) => {
+    const option = el("option", { value: name }, [name]);
+    if (name === step.provider) option.selected = true;
+    provider.append(option);
+  });
+  const providerLabel = el("label", {}, ["Provider"]);
+  providerLabel.append(provider);
+  const model = el("input", { name: "model", value: step.model || "", autocomplete: "off" });
+  const modelLabel = el("label", {}, ["Model"]);
+  modelLabel.append(model);
+  const base = el("input", { name: "base_url", value: step.base_url || "", placeholder: "Blank for the official API", autocomplete: "off" });
+  const baseLabel = el("label", {}, ["Base URL"]);
+  baseLabel.append(base);
+  const key = el("input", { type: "password", name: "api_key", autocomplete: "new-password", placeholder: "Leave blank to keep the current key" });
+  const keyLabel = el("label", {}, ["API key"]);
+  keyLabel.append(key);
+  const button = el("button", { type: "submit", class: "text-button" }, ["Save model"]);
+  const error = el("p", { class: "form-error account-error", role: "alert" });
+  form.append(providerLabel, modelLabel, baseLabel, keyLabel, button, error);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    button.disabled = true;
+    try {
+      state.account = await api("/api/account/step", {
+        method: "POST",
+        body: JSON.stringify({
+          step: step.step,
+          provider: provider.value,
+          model: model.value.trim(),
+          base_url: base.value.trim(),
+          api_key: key.value,
+        }),
+      });
+      renderAccount();
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return form;
+}
+
+async function updateGoogle(button) {
+  button.disabled = true;
+  try {
+    await api("/api/account/google", { method: "POST", body: "{}" });
+    await pollGoogleSignIn();
+  } catch (err) {
+    const line = document.getElementById("google-sign-in-status");
+    if (line) line.textContent = err.message;
+    else {
+      state.account = state.account || {};
+      state.account.google_sign_in = { running: false, error: err.message, message: "" };
+      renderAccount();
+    }
+    button.disabled = false;
+  }
+}
+
+async function pollGoogleSignIn() {
+  if (state.section !== "account") return;
+  try {
+    state.account = await api("/api/account");
+  } catch (err) {
+    return;
+  }
+  const signIn = state.account.google_sign_in || {};
+  const line = document.getElementById("google-sign-in-status");
+  if (line) line.textContent = signIn.error || signIn.message || "";
+  if (signIn.running) window.setTimeout(pollGoogleSignIn, 1500);
+  else renderAccount();
 }
 
 function renderChrome(data) {

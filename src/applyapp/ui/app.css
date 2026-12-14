@@ -238,6 +238,8 @@ h1 {
   font-weight: 600;
 }
 
+.menu-count.attention { color: #ffb4a2; }
+
 .rail #job-nav {
   flex: 1 0 220px;
   min-height: 220px;
@@ -421,6 +423,45 @@ main {
   text-transform: uppercase;
   color: var(--navy);
 }
+
+.account-heading {
+  margin: 22px 0 0;
+  font-family: Georgia, "Iowan Old Style", Palatino, serif;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.account-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: end;
+  margin-top: 12px;
+}
+
+.account-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.account-form input, .account-form select {
+  min-width: 12rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  color: var(--ink);
+  font-size: 14px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.account-error { flex-basis: 100%; color: var(--error); }
 
 .fit-grid {
   display: grid;
