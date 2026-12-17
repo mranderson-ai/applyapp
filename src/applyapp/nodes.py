@@ -351,11 +351,13 @@ def mark_processed(state: JobState, settings: Settings) -> dict:
     job = _job(state)
     analysis = state.get("analysis") or {}
     folder_url = state.get("output_folder_url", "")
+    finished = queue.now_iso()
     updated = queue.update_job(
         settings,
         job,
         status="ready_for_review",
-        processed_at=queue.now_iso(),
+        processed_at=finished,
+        date_completed=finished,
         output_folder_url=folder_url,
         resume_doc_url=state.get("resume_doc_url") or folder_url,
         cover_letter_doc_url=state.get("cover_letter_doc_url") or folder_url,
@@ -367,11 +369,13 @@ def mark_processed(state: JobState, settings: Settings) -> dict:
 
 
 def mark_error(job: JobRow, settings: Settings, error: str) -> JobRow:
+    finished = queue.now_iso()
     return queue.update_job(
         settings,
         job,
         status="error",
-        processed_at=queue.now_iso(),
+        processed_at=finished,
+        date_completed=finished,
         error=error[:500],
     )
 

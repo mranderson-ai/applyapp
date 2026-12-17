@@ -33,6 +33,10 @@ class JobRow(BaseModel):
     applied: str = ""
     # The First Interview column is the human's record that this application booked one.
     interview: str = ""
+    # Step dates. Stored as UTC timestamps in the matching sheet columns.
+    date_added: str = ""
+    date_completed: str = ""
+    date_applied: str = ""
     # Column indexes are None when that header is absent from the Sheet.
     resume_col: int | None = None
     cover_col: int | None = None
@@ -44,6 +48,9 @@ class JobRow(BaseModel):
     role_col: int | None = None
     applied_col: int | None = None
     interview_col: int | None = None
+    date_added_col: int | None = None
+    date_completed_col: int | None = None
+    date_applied_col: int | None = None
 
 
 class JobAnalysis(BaseModel):

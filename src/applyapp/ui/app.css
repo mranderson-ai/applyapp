@@ -816,7 +816,7 @@ main {
 
 .kpis {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 280px));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -845,6 +845,12 @@ main {
   font-size: 32px;
   line-height: 1.1;
   color: var(--cyan);
+}
+
+.step-date {
+  font-family: var(--accent);
+  color: var(--cyan);
+  white-space: nowrap;
 }
 
 .list-head {
