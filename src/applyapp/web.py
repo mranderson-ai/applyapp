@@ -55,6 +55,7 @@ _STATIC = {
     "index.html": "text/html; charset=utf-8",
     "app.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "rail.js": "text/javascript; charset=utf-8",
 }
 _SECURITY = {
     "Content-Security-Policy": (
@@ -316,7 +317,7 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
     path = _request_path(target)
     if method == "GET" and path in {"/", "/index.html"}:
         return _static("index.html")
-    if method == "GET" and path in {"/app.css", "/app.js"}:
+    if method == "GET" and path in {"/app.css", "/app.js", "/rail.js"}:
         return _static(path[1:])
     if method == "GET" and path == "/api/queue":
         return _json(200, _queue_payload(app))
