@@ -94,6 +94,27 @@ def test_existing_workbook_gains_posting_text_without_losing_tracking_columns(tm
     assert saved.active.column_dimensions["L"].width == 24
 
 
+def test_old_workbook_gains_step_dates_and_keeps_the_finish_time(tmp_path):
+    path = tmp_path / "jobs.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Job Postings", "Company", "Role", "Status", "Processed"])
+    sheet.append(["https://jobs.example.com/a", "Northwind", "Engineer", "ready_for_review", "2026-12-04T15:00:00Z"])
+    sheet.append(["https://jobs.example.com/b", "Contoso", "Analyst", "pending", "2026-12-01T15:00:00Z"])
+    workbook.save(path)
+
+    from applyapp.queue import fetch_all_jobs
+
+    settings = Settings(job_queue="local", local_jobs_path=str(path))
+    jobs = {job.company: job for job in fetch_all_jobs(settings)}
+    assert jobs["Northwind"].date_completed == "2026-12-04T15:00:00Z"
+    assert jobs["Contoso"].date_completed == ""
+    saved = load_workbook(path).active
+    headers = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
+    headers = [header for header in headers if header]
+    assert headers[-3:] == ["Date Added to the Queue", "Date Completed", "Date Applied"]
+
+
 def test_google_queue_still_requires_a_sheet_and_oauth():
     settings = Settings(job_queue="google", document_store="google", google_sheet_id="")
     assert "GOOGLE_SHEET_ID" in queue_errors(settings)

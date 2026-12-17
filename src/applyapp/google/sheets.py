@@ -46,6 +46,20 @@ INTERVIEW_NOTE = (
     "No when it does not, including a rejection. Leave the cell blank until you know. "
     "ApplyApp does not book it."
 )
+DATE_ADDED_HEADER = "Date Added to the Queue"
+DATE_ADDED_HEADERS = ("date added to the queue",)
+DATE_ADDED_NOTE = "When this row was added to the queue."
+DATE_COMPLETED_HEADER = "Date Completed"
+DATE_COMPLETED_HEADERS = ("date completed",)
+DATE_COMPLETED_NOTE = "When a run finished this row, ready for review or failed."
+DATE_APPLIED_HEADER = "Date Applied"
+DATE_APPLIED_HEADERS = ("date applied",)
+DATE_APPLIED_NOTE = "When you marked this row applied after submitting it yourself."
+DATE_COLUMNS = (
+    (DATE_ADDED_HEADER, DATE_ADDED_HEADERS, DATE_ADDED_NOTE, 220),
+    (DATE_COMPLETED_HEADER, DATE_COMPLETED_HEADERS, DATE_COMPLETED_NOTE, 180),
+    (DATE_APPLIED_HEADER, DATE_APPLIED_HEADERS, DATE_APPLIED_NOTE, 180),
+)
 PENDING_STATUSES = {"", "pending", "processing"}  # processing = reclaim after a crash
 _APPLIED_YES = {"yes", "y", "true", "applied"}
 _INTERVIEW_YES = {"yes", "y", "true"}
@@ -118,21 +132,42 @@ def _read_grid(settings: Settings) -> list[list[str]]:
     result = (
         service.spreadsheets()
         .values()
-        .get(spreadsheetId=_sheet_id(settings), range="A:Z")
+        .get(spreadsheetId=_sheet_id(settings), range="A:ZZ")
         .execute()
     )
     return result.get("values") or []
 
 
 def fetch_pending_jobs(settings: Settings) -> list[JobRow]:
-    ensure_posting_text_column(settings)
-    return jobs_from_grid(_read_grid(settings))
+    return jobs_from_grid(_prepared_grid(settings))
 
 
 def fetch_all_jobs(settings: Settings) -> list[JobRow]:
     """Every URL row, including ready and error, for the review page."""
+    return all_jobs_from_grid(_prepared_grid(settings))
+
+
+def _prepared_grid(settings: Settings) -> list[list[str]]:
+    """Headers the review page needs, plus completion dates copied from Processed."""
     ensure_posting_text_column(settings)
-    return all_jobs_from_grid(_read_grid(settings))
+    ensure_date_columns(settings)
+    rows = _read_grid(settings)
+    writes = completed_date_backfill(rows)
+    if not writes:
+        return rows
+    _write_cells(settings, writes)
+    return _read_grid(settings)
+
+
+def _write_cells(settings: Settings, updates: list[tuple[str, str]]) -> None:
+    if not updates:
+        return
+    service = sheets_service(settings)
+    data = [{"range": cell, "values": [[value]]} for cell, value in updates]
+    service.spreadsheets().values().batchUpdate(
+        spreadsheetId=_sheet_id(settings),
+        body={"valueInputOption": "RAW", "data": data},
+    ).execute()
 
 
 def append_sheet_row(
@@ -145,6 +180,7 @@ def append_sheet_row(
 ) -> JobRow:
     """Add one row to the Sheet and return it. The caller has already checked the URL."""
     ensure_posting_text_column(settings)
+    ensure_date_columns(settings)
     grid = _read_grid(settings)
     headers = list(grid[0]) if grid else [
         "Job Postings",
@@ -160,8 +196,18 @@ def append_sheet_row(
         "Output",
         "Processed",
         "Applied",
+        DATE_ADDED_HEADER,
+        DATE_COMPLETED_HEADER,
+        DATE_APPLIED_HEADER,
     ]
-    values = blank_row(headers, job_url=job_url, company=company, role=role, posting_text=posting_text)
+    values = blank_row(
+        headers,
+        job_url=job_url,
+        company=company,
+        role=role,
+        posting_text=posting_text,
+        added_at=now_iso(),
+    )
     service = sheets_service(settings)
     service.spreadsheets().values().append(
         spreadsheetId=_sheet_id(settings),
@@ -183,6 +229,7 @@ def blank_row(
     company: str = "",
     role: str = "",
     posting_text: str = "",
+    added_at: str = "",
 ) -> list[str]:
     """One new queue row aligned to whatever headers the sheet already uses."""
     if _col_index(headers, URL_HEADERS) is None:
@@ -198,6 +245,7 @@ def blank_row(
     put(COMPANY_HEADERS, company)
     put(ROLE_HEADERS, role)
     put(POSTING_TEXT_HEADERS, posting_text)
+    put(DATE_ADDED_HEADERS, added_at)
     return row
 
 
@@ -220,6 +268,9 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
     processed_col = _col_index(headers, PROCESSED_HEADERS)
     applied_col = _col_index(headers, APPLIED_HEADERS)
     interview_col = _col_index(headers, INTERVIEW_HEADERS)
+    date_added_col = _col_index(headers, DATE_ADDED_HEADERS)
+    date_completed_col = _col_index(headers, DATE_COMPLETED_HEADERS)
+    date_applied_col = _col_index(headers, DATE_APPLIED_HEADERS)
 
     jobs: list[JobRow] = []
     for index, row in enumerate(rows[1:], start=2):
@@ -258,6 +309,9 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
                 cover_letter_doc_url=cell(cover_col),
                 applied=cell(applied_col),
                 interview=cell(interview_col),
+                date_added=cell(date_added_col),
+                date_completed=cell(date_completed_col),
+                date_applied=cell(date_applied_col),
                 resume_col=resume_col,
                 cover_col=cover_col,
                 status_col=status_col,
@@ -268,6 +322,9 @@ def all_jobs_from_grid(rows: list[list[str]]) -> list[JobRow]:
                 role_col=role_col,
                 applied_col=applied_col,
                 interview_col=interview_col,
+                date_added_col=date_added_col,
+                date_completed_col=date_completed_col,
+                date_applied_col=date_applied_col,
             )
         )
     return jobs
@@ -304,6 +361,9 @@ def field_columns(job: JobRow) -> dict[str, int | None]:
         "role": job.role_col,
         "applied": job.applied_col,
         "interview": job.interview_col,
+        "date_added": job.date_added_col,
+        "date_completed": job.date_completed_col,
+        "date_applied": job.date_applied_col,
     }
 
 
@@ -547,6 +607,85 @@ def ensure_applied_column(settings: Settings) -> int:
         body={"requests": applied_column_requests(gid, insert_at)},
     ).execute()
     return insert_at
+
+
+def date_column_requests(sheet_id: int, insert_at: int, header: str, note: str, width: int) -> list[dict]:
+    """Batch request that appends one step-date header. `insert_at` is 0-based."""
+    requests = applied_column_requests(sheet_id, insert_at)
+    cell = requests[1]["updateCells"]["rows"][0]["values"][0]
+    cell["userEnteredValue"]["stringValue"] = header
+    cell["note"] = note
+    requests[2]["updateDimensionProperties"]["properties"]["pixelSize"] = width
+    return requests
+
+
+def ensure_date_columns(settings: Settings) -> None:
+    """Append any missing step-date headers. Existing dates stay where they are."""
+    service = sheets_service(settings)
+    spreadsheet_id = _sheet_id(settings)
+    meta = service.spreadsheets().get(
+        spreadsheetId=spreadsheet_id,
+        fields="sheets.properties",
+    ).execute()
+    sheets = meta.get("sheets") or []
+    if not sheets:
+        return
+    props = sheets[0]["properties"]
+    gid = props["sheetId"]
+    title = props["title"].replace("'", "''")
+    result = (
+        service.spreadsheets()
+        .values()
+        .get(spreadsheetId=spreadsheet_id, range=f"'{title}'!1:1")
+        .execute()
+    )
+    headers = list((result.get("values") or [[]])[0])
+    requests: list[dict] = []
+    insert_at = len(headers)
+    for header, names, note, width in DATE_COLUMNS:
+        if _col_index(headers, names) is not None:
+            continue
+        requests.extend(date_column_requests(gid, insert_at, header, note, width))
+        headers.append(header)
+        insert_at += 1
+    if not requests:
+        return
+    service.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": requests},
+    ).execute()
+
+
+def completed_date_backfill(rows: list[list[str]]) -> list[tuple[str, str]]:
+    """Copy Processed into Date Completed when a finished row has no completion date.
+
+    Pending and running rows are left alone. The value already in Processed is the
+    finish time, so older workbooks gain the column without inventing a new stamp.
+    """
+    if not rows:
+        return []
+    headers = rows[0]
+    completed_col = _col_index(headers, DATE_COMPLETED_HEADERS)
+    processed_col = _col_index(headers, PROCESSED_HEADERS)
+    status_col = _col_index(headers, STATUS_HEADERS)
+    if completed_col is None or processed_col is None:
+        return []
+    writes: list[tuple[str, str]] = []
+    for index, row in enumerate(rows[1:], start=2):
+        def cell(col: int | None, source: list[str] = row) -> str:
+            if col is None or col >= len(source):
+                return ""
+            return str(source[col]).strip()
+
+        if cell(completed_col):
+            continue
+        if cell(status_col).lower() in PENDING_STATUSES:
+            continue
+        processed = cell(processed_col)
+        if not processed:
+            continue
+        writes.append((_a1(completed_col, index), processed))
+    return writes
 
 
 def now_iso() -> str:

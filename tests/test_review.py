@@ -307,6 +307,7 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         assert b"Interview yes" in script
         assert b"Interview no" in script
         assert b"Clear interview" in script
+        assert b"Number of Jobs Applied" in script
         assert b"Number of First Interviews" in script
         assert b"First Interview Conversion Rate" in script
         assert b"Refresh" in body
@@ -445,12 +446,60 @@ def test_bulk_requeue_and_applied(tmp_path, monkeypatch):
     assert returned["errors"][0]["sheet_row"] == 99
 
 
+def test_step_dates_follow_add_finish_apply_and_return(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    from applyapp.nodes import mark_processed
+
+    settings = _settings(tmp_path)
+    added = append_job(settings, job_url="https://jobs.example.com/dated", company="Northwind", role="Engineer")
+    assert added.date_added
+    finished = mark_processed(
+        {
+            "job": added,
+            "analysis": {},
+            "output_folder_url": "",
+            "resume_doc_url": "file:///tmp/resume.docx",
+            "cover_letter_doc_url": "file:///tmp/cover.docx",
+        },
+        settings,
+    )["job"]
+    assert finished.date_completed == finished.processed_at
+    marked = mark_applied(settings, added.sheet_row)
+    assert marked.date_applied
+    assert marked.date_added == added.date_added
+    returned = requeue_job(settings, added.sheet_row)
+    assert returned.date_added == added.date_added
+    assert returned.date_completed == ""
+    assert returned.date_applied == ""
+    saved = load_workbook(tmp_path / "jobs.xlsx").active
+    headers = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
+    assert saved.cell(added.sheet_row, headers.index("Date Added to the Queue") + 1).value == added.date_added
+    assert saved.cell(added.sheet_row, headers.index("Date Completed") + 1).value in ("", None)
+    assert saved.cell(added.sheet_row, headers.index("Date Applied") + 1).value in ("", None)
+
+
 def test_sample_queue_covers_every_section():
     from applyapp.sample import sample_settings
 
     settings = sample_settings()
     jobs = build_queue(settings)["jobs"]
-    assert {job["section"] for job in jobs} == {"queue", "completed", "applied"}
+    grouped = {"queue": [], "completed": [], "applied": []}
+    for job in jobs:
+        grouped[job["section"]].append(job)
+    assert {len(grouped[name]) for name in grouped} == {5, 6}
+    assert len(grouped["queue"]) == 5
+    assert len(grouped["completed"]) == 6
+    assert len(grouped["applied"]) == 5
+    assert all(job["date_added"] for job in jobs)
+    assert all(job["date_completed"] for job in grouped["completed"] + grouped["applied"])
+    assert all(job["date_applied"] for job in grouped["applied"])
+    interviews = [job for job in grouped["applied"] if job["interview"]]
+    assert len(interviews) == 2
+    assert build_queue(settings)["interview_kpis"] == {
+        "first_interviews": 2,
+        "applied": 5,
+        "conversion": 0.4,
+    }
     ready = next(job for job in jobs if job["company"] == "Northwind")
     assert ready["keywords"]["covered"] == 1
     assert ready["fit"]["gaps"] == 1

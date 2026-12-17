@@ -3,6 +3,7 @@ from applyapp.google.sheets import (
     applied_column_requests,
     blank_row,
     cell_is_applied,
+    completed_date_backfill,
     job_field_writes,
     jobs_from_grid,
 )
@@ -160,3 +161,42 @@ def test_applied_column_is_read_and_written():
     requests = applied_column_requests(4, 9)
     assert requests[0]["insertDimension"]["range"]["startIndex"] == 9
     assert requests[1]["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]["stringValue"] == "Applied"
+
+
+def test_step_dates_are_read_with_the_row():
+    headers = HEADERS + ["Processed", "Date Added to the Queue", "Date Completed", "Date Applied"]
+    rows = [
+        headers,
+        [
+            "https://jobs.example.com/a",
+            "Northwind",
+            "Partner",
+            "",
+            "",
+            "",
+            "",
+            "ready_for_review",
+            "",
+            "2026-12-04T15:00:00Z",
+            "2026-12-01T15:00:00Z",
+            "2026-12-04T15:00:00Z",
+            "",
+        ],
+    ]
+    job = all_jobs_from_grid(rows)[0]
+    assert job.date_added == "2026-12-01T15:00:00Z"
+    assert job.date_completed == "2026-12-04T15:00:00Z"
+    assert job.date_applied == ""
+    writes = dict(job_field_writes(job, {"date_applied": "2026-12-05T15:00:00Z"}))
+    assert writes["M2"] == "2026-12-05T15:00:00Z"
+
+
+def test_completed_date_backfill_copies_processed_for_finished_rows():
+    headers = HEADERS + ["Processed", "Date Completed"]
+    rows = [
+        headers,
+        ["https://jobs.example.com/a", "Northwind", "Partner", "", "", "", "", "pending", "", "2026-12-01T15:00:00Z", ""],
+        ["https://jobs.example.com/b", "Contoso", "SE", "", "", "", "", "ready_for_review", "", "2026-12-04T15:00:00Z", ""],
+        ["https://jobs.example.com/c", "Fabrikam", "Writer", "", "", "", "", "error", "", "2026-12-04T16:00:00Z", "2026-12-02T15:00:00Z"],
+    ]
+    assert completed_date_backfill(rows) == [("K3", "2026-12-04T15:00:00Z")]

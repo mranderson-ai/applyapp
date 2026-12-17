@@ -288,7 +288,7 @@ function applyProcessing(changes) {
 }
 
 function stamp(job) {
-  return [job.status, job.applied, interviewMark(job), job.section, job.processed_at, job.error, job.has_record, job.resume_doc_url, job.cover_letter_doc_url].join("|");
+  return [job.status, job.applied, interviewMark(job), job.section, job.processed_at, job.date_added, job.date_completed, job.date_applied, job.error, job.has_record, job.resume_doc_url, job.cover_letter_doc_url].join("|");
 }
 
 function renderMenu() {
@@ -563,6 +563,7 @@ function listShell() {
   const wrap = el("div", { class: "job-list" });
   const kpis = el("div", { id: "interview-kpis", class: "kpis" });
   kpis.hidden = true;
+  kpis.append(kpiCard("kpi-applied", "Number of Jobs Applied", "0"));
   kpis.append(kpiCard("kpi-count", "Number of First Interviews", "0"));
   kpis.append(kpiCard("kpi-rate", "First Interview Conversion Rate", "—"));
   const head = el("div", { class: "list-head" });
@@ -606,6 +607,7 @@ function listShell() {
     el("th", {}, ["Posting"]),
     el("th", {}, ["Company"]),
     el("th", {}, ["Role"]),
+    el("th", { id: "step-date-col" }, ["Date added"]),
     el("th", {}, ["Keywords"]),
     el("th", {}, ["Fit"]),
     el("th", { id: "interview-col" }, ["Interview"]),
@@ -741,6 +743,7 @@ function paintRows() {
     button.disabled = none;
   });
   document.getElementById("interview-col").hidden = !onApplied;
+  document.getElementById("step-date-col").textContent = stepDateLabel();
   paintInterviewKpis(onApplied);
   document.getElementById("list-title").textContent = { queue: "Queue", completed: "Completed", applied: "Applied" }[state.section] || "Queue";
   paintSearchToggle();
@@ -756,8 +759,21 @@ function paintInterviewKpis(onApplied) {
   if (!onApplied) return;
   const applied = state.jobs.filter((job) => job.section === "applied");
   const interviews = applied.filter((job) => job.interview).length;
+  document.getElementById("kpi-applied").textContent = String(applied.length);
   document.getElementById("kpi-count").textContent = String(interviews);
   document.getElementById("kpi-rate").textContent = applied.length ? formatRate(interviews, applied.length) : "—";
+}
+
+function stepDateLabel() {
+  if (state.section === "applied") return "Date applied";
+  if (state.section === "completed") return "Date completed";
+  return "Date added";
+}
+
+function stepDateValue(job) {
+  if (state.section === "applied") return job.date_applied || "";
+  if (state.section === "completed") return job.date_completed || job.processed_at || "";
+  return job.date_added || "";
 }
 
 function formatRate(interviews, applied) {
@@ -789,7 +805,16 @@ function jobLine(job) {
   company.append(el("span", { class: `pill ${pillClass}` }, [pillLabel]));
   company.append(document.createTextNode(job.company ? ` ${job.company}` : " —"));
   if (job.error) company.append(el("span", { class: "cell-sub" }, [job.error]));
-  row.append(checkCell, postingCell(job), company, el("td", {}, [job.role || "—"]), el("td", {}, [keywordLine(job)]), el("td", {}, [fitLine(job)]), interviewCell(job));
+  row.append(
+    checkCell,
+    postingCell(job),
+    company,
+    el("td", {}, [job.role || "—"]),
+    el("td", { class: "step-date" }, [localDate(stepDateValue(job)) || "—"]),
+    el("td", {}, [keywordLine(job)]),
+    el("td", {}, [fitLine(job)]),
+    interviewCell(job),
+  );
   row.addEventListener("click", () => selectRow(job.sheet_row));
   return row;
 }
@@ -874,7 +899,7 @@ async function bulkAction(action) {
   if (action === "requeue") {
     const count = rows.length;
     const noun = count === 1 ? "job" : "jobs";
-    const ok = window.confirm(`Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, Applied, and First Interview.`);
+    const ok = window.confirm(`Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, Applied, First Interview, Date Completed, and Date Applied.`);
     if (!ok) return;
   }
   ["bulk-requeue", "bulk-applied", "bulk-interview", "bulk-interview-no", "bulk-interview-clear"].forEach((id) => {
@@ -995,8 +1020,7 @@ function renderDetail(data) {
     meta.append(document.createTextNode(job.job_url));
   }
   if (data.revision_count) meta.append(document.createTextNode(` · Revision rounds: ${data.revision_count}`));
-  const when = localTime(data.processed_at || job.processed_at);
-  if (when) meta.append(document.createTextNode(` · ${when}`));
+  stepDateParts(job).forEach((part) => meta.append(document.createTextNode(` · ${part}`)));
   head.append(meta);
   if (data.passes) {
     const passes = el("div", { class: "passes" });
@@ -1058,7 +1082,7 @@ function actionBar(job) {
   const bar = el("div", { class: "actions" });
   const note = el("p", { id: "action-note", class: "muted" }, [
     job.section === "applied"
-      ? "Applied is Yes on this row. Interview yes records a booked first interview. Interview no records that it did not, including a rejection. Clear interview leaves the cell blank. Returning it to the queue clears Applied, the first interview, the status, and the resume and cover letter links."
+      ? "Applied is Yes on this row. Interview yes records a booked first interview. Interview no records that it did not, including a rejection. Clear interview leaves the cell blank. Returning it to the queue clears Applied, the first interview, the status, the resume and cover letter links, Date Completed, and Date Applied."
       : "Mark applied after you submit it yourself. Return to queue clears the status and the resume and cover letter links.",
   ]);
   let mark = null;
@@ -1089,7 +1113,7 @@ function actionBar(job) {
     });
   }
   back.addEventListener("click", () => {
-    const ok = window.confirm("Return this job to the queue? That clears the status, the resume and cover letter links, Applied, and First Interview.");
+    const ok = window.confirm("Return this job to the queue? That clears the status, the resume and cover letter links, Applied, First Interview, Date Completed, and Date Applied.");
     if (!ok) return;
     runAction(job.sheet_row, "requeue", [mark, ...interviewButtons, back]);
   });
@@ -1352,6 +1376,28 @@ function safeHttp(url) {
     return "";
   }
   return "";
+}
+
+function stepDateParts(job) {
+  const parts = [];
+  const added = localTime(job.date_added);
+  const completed = localTime(job.date_completed || (job.section === "queue" ? "" : job.processed_at));
+  const applied = localTime(job.date_applied);
+  if (added) parts.push(`Added ${added}`);
+  if (completed) parts.push(`Completed ${completed}`);
+  if (applied) parts.push(`Applied ${applied}`);
+  return parts;
+}
+
+function localDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  try {
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+  } catch (err) {
+    return value;
+  }
 }
 
 function localTime(value) {

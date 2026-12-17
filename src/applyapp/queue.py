@@ -44,6 +44,9 @@ LOCAL_HEADERS = [
     "Processed",
     "Applied",
     "First Interview",
+    "Date Added to the Queue",
+    "Date Completed",
+    "Date Applied",
 ]
 
 
@@ -122,7 +125,7 @@ def retry_job(settings: Settings, sheet_row: int) -> JobRow:
     job = job_by_row(settings, sheet_row)
     if job is None:
         raise KeyError(sheet_row)
-    return update_job(settings, job, status="pending", error="")
+    return update_job(settings, job, status="pending", error="", date_completed="")
 
 
 def mark_applied(settings: Settings, sheet_row: int) -> JobRow:
@@ -137,7 +140,10 @@ def mark_applied(settings: Settings, sheet_row: int) -> JobRow:
         job = job_by_row(settings, sheet_row)
         if job is None or job.applied_col is None:
             raise RuntimeError("The queue has no Applied column.")
-    return update_job(settings, job, applied=gsheets.APPLIED_MARK)
+    changes = {"applied": gsheets.APPLIED_MARK}
+    if not gsheets.cell_is_applied(job.applied):
+        changes["date_applied"] = now_iso()
+    return update_job(settings, job, **changes)
 
 
 def mark_interview(settings: Settings, sheet_row: int) -> JobRow:
@@ -187,6 +193,8 @@ def requeue_job(settings: Settings, sheet_row: int) -> JobRow:
         cover_letter_doc_url="",
         applied="",
         interview="",
+        date_completed="",
+        date_applied="",
     )
 
 
@@ -248,14 +256,27 @@ def _read_local(settings: Settings) -> list[list[str]]:
         _create_workbook(path)
     workbook = load_workbook(path, data_only=False)
     sheet = workbook.active
-    if ensure_worksheet_posting_text(sheet):
+    changed = ensure_worksheet_posting_text(sheet)
+    changed = ensure_worksheet_dates(sheet) or changed
+    rows = _rows_from_sheet(sheet)
+    writes = gsheets.completed_date_backfill(rows)
+    if writes:
+        for cell, value in writes:
+            _write_text_cell(sheet[cell], value)
+        changed = True
+    if changed:
         workbook.save(path)
-    rows: list[list[str]] = []
-    for cells in sheet.iter_rows(min_row=1, max_row=sheet.max_row or 1, values_only=True):
-        rows.append([_cell_text(value) for value in cells])
+        rows = _rows_from_sheet(sheet)
     if not rows or not any(rows[0]):
         _create_workbook(path)
         return [LOCAL_HEADERS]
+    return rows
+
+
+def _rows_from_sheet(sheet) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for cells in sheet.iter_rows(min_row=1, max_row=sheet.max_row or 1, values_only=True):
+        rows.append([_cell_text(value) for value in cells])
     return rows
 
 
@@ -287,6 +308,7 @@ def _append_local(
     workbook = load_workbook(path)
     sheet = workbook.active
     ensure_worksheet_posting_text(sheet)
+    ensure_worksheet_dates(sheet)
     headers = [_cell_text(sheet.cell(1, col).value) for col in range(1, (sheet.max_column or 1) + 1)]
     while headers and not headers[-1]:
         headers.pop()
@@ -306,6 +328,7 @@ def _append_local(
         company=company,
         role=role,
         posting_text=posting_text,
+        added_at=gsheets.now_iso(),
     )
     for index, value in enumerate(values, start=1):
         if value:
@@ -325,7 +348,7 @@ def _create_workbook(path: Path) -> None:
     sheet.title = "Jobs"
     header_font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
     header_fill = PatternFill("solid", fgColor="1A2B44")
-    widths = [52, 22, 28, 48, 22, 16, 46, 46, 22, 40, 46, 22, 14, 18]
+    widths = [52, 22, 28, 48, 22, 16, 46, 46, 22, 40, 46, 22, 14, 18, 28, 22, 22]
     for index, header in enumerate(LOCAL_HEADERS, start=1):
         cell = sheet.cell(1, index, header)
         cell.font = header_font
@@ -402,6 +425,56 @@ def ensure_worksheet_posting_text(sheet) -> bool:
     _shift_column_widths(sheet, column)
     _write_posting_text_header(sheet, column)
     return True
+
+
+def ensure_worksheet_dates(sheet) -> bool:
+    """Append Date Added, Date Completed, and Date Applied when a workbook is missing them."""
+    last_col = sheet.max_column or 1
+    headers = [_cell_text(sheet.cell(1, col).value) for col in range(1, last_col + 1)]
+    while headers and not headers[-1]:
+        headers.pop()
+    changed = False
+    for header, names, note, _width in gsheets.DATE_COLUMNS:
+        if gsheets.header_index(headers, names) is not None:
+            continue
+        column = len(headers) + 1
+        _write_tracking_header(sheet, column, header, note, 24)
+        headers.append(header)
+        changed = True
+    if changed:
+        _extend_filter(sheet, len(headers))
+    return changed
+
+
+def _extend_filter(sheet, last_col: int) -> None:
+    ref = sheet.auto_filter.ref
+    if not ref:
+        return
+    current = CellRange(ref)
+    if current.max_col >= last_col:
+        return
+    sheet.auto_filter.ref = str(
+        CellRange(
+            min_col=current.min_col,
+            min_row=current.min_row,
+            max_col=last_col,
+            max_row=current.max_row,
+        )
+    )
+
+
+def _write_tracking_header(sheet, column: int, header: str, note: str, width: float) -> None:
+    source = sheet.cell(1, column - 1) if column > 1 else None
+    cell = sheet.cell(1, column, header)
+    if source is not None and source.has_style:
+        cell.font = copy(source.font)
+        cell.fill = copy(source.fill)
+        cell.alignment = copy(source.alignment)
+        cell.border = copy(source.border)
+    cell.comment = Comment(note, "ApplyApp", width=240, height=48)
+    sheet.column_dimensions[get_column_letter(column)].width = width
+    for row in range(2, max(sheet.max_row or 1, 2) + 1):
+        sheet.cell(row, column).number_format = "@"
 
 
 def _shift_data_validations(sheet, column: int) -> None:
