@@ -289,6 +289,12 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         assert b"Add to queue" in body
         assert b"menu-completed" in body
         assert b"menu-applied" in body
+        assert b'id="rail-toggle"' in body
+        assert b'src="/rail.js"' in body
+        assert b"applyapp-rail" not in body
+        status, _headers, rail = _request(httpd, "GET", "/rail.js")
+        assert status == 200
+        assert b"applyapp-rail" in rail
         status, _headers, script = _request(httpd, "GET", "/app.js")
         assert status == 200
         assert b"Errors only" in script

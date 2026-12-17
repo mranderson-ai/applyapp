@@ -35,6 +35,10 @@ document.getElementById("menu-queue").addEventListener("click", () => showSectio
 document.getElementById("menu-completed").addEventListener("click", () => showSection("completed"));
 document.getElementById("menu-applied").addEventListener("click", () => showSection("applied"));
 document.getElementById("menu-account").addEventListener("click", () => showSection("account"));
+document.getElementById("rail-toggle").addEventListener("click", () => {
+  setRailCollapsed(!document.documentElement.classList.contains("rail-collapsed"));
+});
+setRailCollapsed(document.documentElement.classList.contains("rail-collapsed"));
 window.addEventListener("hashchange", applyHash);
 
 refresh();
@@ -52,6 +56,18 @@ function writeHash() {
     ? "#account"
     : (state.selected ? `#${state.section}/${state.selected}` : `#${state.section}`);
   if (location.hash !== next) location.hash = next;
+}
+
+function setRailCollapsed(collapsed) {
+  document.documentElement.classList.toggle("rail-collapsed", collapsed);
+  const toggle = document.getElementById("rail-toggle");
+  toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  toggle.title = collapsed ? "Expand menu" : "Collapse menu";
+  const label = toggle.querySelector(".rail-toggle-label");
+  if (label) label.textContent = collapsed ? "Expand" : "Collapse";
+  try {
+    localStorage.setItem("applyapp-rail", collapsed ? "collapsed" : "open");
+  } catch (err) {}
 }
 
 function showSection(section) {
