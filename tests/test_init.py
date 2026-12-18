@@ -96,6 +96,11 @@ def test_shipped_guidance_papers_are_the_full_originals():
     assert optimization.startswith("# Algorithmic Resume Optimization")
     assert "Counter-Detection Engineering Guidelines" in optimization
     assert "Strategic Keyword Vectors and Semantic Taxonomy Mapping" in optimization
+    assert "Recruiter Screen: Outcome, Ownership, and Influence" in optimization
+    assert "Show the so what" in optimization
+    assert "problems the candidate spotted" in optimization
+    assert "Prove influence without a title" in optimization
+    assert "Examples are shapes, not facts." in optimization
     assert "Replace this with your own rules" not in optimization
     assert design.startswith("# Visual Design & Typographic Specification")
     assert "ATS-Safe Rendering Rules" in design
