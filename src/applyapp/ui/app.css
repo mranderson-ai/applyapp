@@ -962,6 +962,7 @@ main {
   font-family: var(--accent);
 }
 
+.interview-choice.tbd { color: var(--pending); }
 .interview-choice.yes { color: var(--ready); border-color: rgba(62, 224, 143, 0.45); }
 
 .interview-choice.no { color: var(--error); border-color: rgba(255, 109, 122, 0.45); }

@@ -592,7 +592,7 @@ function listShell() {
     el("button", { type: "button", id: "bulk-applied", class: "text-button" }, ["Mark applied"]),
     el("button", { type: "button", id: "bulk-interview", class: "text-button" }, ["Interview yes"]),
     el("button", { type: "button", id: "bulk-interview-no", class: "quiet declined" }, ["Interview no"]),
-    el("button", { type: "button", id: "bulk-interview-clear", class: "quiet" }, ["Clear interview"]),
+    el("button", { type: "button", id: "bulk-interview-clear", class: "quiet" }, ["Mark TBD"]),
     el("p", { id: "bulk-note", class: "muted" }, [""]),
   );
   const error = el("p", { id: "list-error", class: "banner error", role: "alert" });
@@ -610,7 +610,7 @@ function listShell() {
     el("th", { id: "step-date-col" }, ["Date added"]),
     el("th", {}, ["Keywords"]),
     el("th", {}, ["Fit"]),
-    el("th", { id: "interview-col" }, ["Interview"]),
+    el("th", { id: "interview-col" }, ["Success (first interview)"]),
   );
   table.append(el("thead", {}, [headRow]), el("tbody", { id: "job-rows" }));
   tableWrap.append(table);
@@ -820,8 +820,10 @@ function jobLine(job) {
 }
 
 function interviewMark(job) {
-  if (job.interview_mark === "yes" || job.interview_mark === "no") return job.interview_mark;
-  return job.interview ? "yes" : "";
+  if (job.interview_mark === "yes" || job.interview_mark === "no" || job.interview_mark === "tbd") {
+    return job.interview_mark;
+  }
+  return job.interview ? "yes" : "tbd";
 }
 
 function interviewCell(job) {
@@ -830,9 +832,9 @@ function interviewCell(job) {
   const mark = interviewMark(job);
   const select = el("select", {
     class: `interview-choice ${mark}`,
-    "aria-label": `First interview for ${jobTitle(job)}`,
+    "aria-label": `Success (first interview) for ${jobTitle(job)}`,
   });
-  [["", "Blank"], ["yes", "Yes"], ["no", "No"]].forEach(([value, label]) => {
+  [["tbd", "TBD"], ["yes", "Yes"], ["no", "No"]].forEach(([value, label]) => {
     const option = el("option", { value }, [label]);
     if (value === mark) option.selected = true;
     select.append(option);
@@ -899,7 +901,7 @@ async function bulkAction(action) {
   if (action === "requeue") {
     const count = rows.length;
     const noun = count === 1 ? "job" : "jobs";
-    const ok = window.confirm(`Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, Applied, First Interview, Date Completed, and Date Applied.`);
+    const ok = window.confirm(`Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, Applied, Success (first interview), Date Completed, and Date Applied.`);
     if (!ok) return;
   }
   ["bulk-requeue", "bulk-applied", "bulk-interview", "bulk-interview-no", "bulk-interview-clear"].forEach((id) => {
@@ -919,7 +921,7 @@ async function bulkAction(action) {
     else if (action === "applied") box.textContent = "Marked applied. Those rows are now under Applied.";
     else if (action === "interview") box.textContent = "Marked interview yes.";
     else if (action === "interview_no") box.textContent = "Marked interview no.";
-    else if (action === "interview_clear") box.textContent = "Cleared the interview mark.";
+    else if (action === "interview_clear") box.textContent = "Marked TBD.";
     else box.textContent = "Returned to the queue.";
   } catch (err) {
     if (note) note.textContent = err.message;
@@ -1005,6 +1007,7 @@ function renderDetail(data) {
   statusRow.append(el("p", { class: `status ${statusClass}` }, [statusLabel]));
   if (interviewMark(job) === "yes") statusRow.append(el("p", { class: "status interview" }, ["First interview"]));
   if (interviewMark(job) === "no") statusRow.append(el("p", { class: "status declined" }, ["No interview"]));
+  if (interviewMark(job) === "tbd") statusRow.append(el("p", { class: "status pending" }, ["TBD"]));
   head.append(statusRow);
   const titleRow = el("div", { class: "title-row" });
   titleRow.append(el("h2", {}, [title]));
@@ -1082,7 +1085,7 @@ function actionBar(job) {
   const bar = el("div", { class: "actions" });
   const note = el("p", { id: "action-note", class: "muted" }, [
     job.section === "applied"
-      ? "Applied is Yes on this row. Interview yes records a booked first interview. Interview no records that it did not, including a rejection. Clear interview leaves the cell blank. Returning it to the queue clears Applied, the first interview, the status, the resume and cover letter links, Date Completed, and Date Applied."
+      ? "Applied is Yes on this row. Yes records a booked first interview. No records that the employer replied and declined a first interview. TBD means you do not know yet. Returning it to the queue clears Applied, Success (first interview), the status, the resume and cover letter links, Date Completed, and Date Applied."
       : "Mark applied after you submit it yourself. Return to queue clears the status and the resume and cover letter links.",
   ]);
   let mark = null;
@@ -1097,7 +1100,7 @@ function actionBar(job) {
     [
       ["yes", "Interview yes", "interview"],
       ["no", "Interview no", "interview/no"],
-      ["", "Clear interview", "interview/clear"],
+      ["tbd", "TBD", "interview/clear"],
     ].forEach(([value, label, path]) => {
       const selected = value === current;
       const button = el("button", {
@@ -1113,7 +1116,7 @@ function actionBar(job) {
     });
   }
   back.addEventListener("click", () => {
-    const ok = window.confirm("Return this job to the queue? That clears the status, the resume and cover letter links, Applied, First Interview, Date Completed, and Date Applied.");
+    const ok = window.confirm("Return this job to the queue? That clears the status, the resume and cover letter links, Applied, Success (first interview), Date Completed, and Date Applied.");
     if (!ok) return;
     runAction(job.sheet_row, "requeue", [mark, ...interviewButtons, back]);
   });

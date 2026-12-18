@@ -66,7 +66,7 @@ def _write_workbook(path: str, output: Path) -> None:
         ("coho", "Coho Winery", "Sales Manager", "The posting page timed out.", "2026-12-06T17:00:00Z", "2026-12-10T15:12:00Z"),
     ]
     applied = [
-        ("wide-world", "Wide World Importers", "Product Designer", "", "2026-12-01T15:00:00Z", "2026-12-03T15:00:00Z", "2026-12-05T15:00:00Z"),
+        ("wide-world", "Wide World Importers", "Product Designer", "TBD", "2026-12-01T15:00:00Z", "2026-12-03T15:00:00Z", "2026-12-05T15:00:00Z"),
         ("nod", "Nod Publishers", "Content Strategist", "Yes", "2026-11-20T15:00:00Z", "2026-11-22T15:00:00Z", "2026-11-24T15:00:00Z"),
         ("blue-yonder", "Blue Yonder Airlines", "Product Manager", "No", "2026-11-18T15:00:00Z", "2026-11-21T15:00:00Z", "2026-11-26T15:00:00Z"),
         ("proseware", "Proseware", "Security Analyst", "Yes", "2026-12-03T15:00:00Z", "2026-12-06T15:00:00Z", "2026-12-09T15:00:00Z"),
@@ -130,7 +130,7 @@ def _write_workbook(path: str, output: Path) -> None:
                     "Output": folder,
                     "Processed": completed,
                     "Applied": "Yes",
-                    "First Interview": interview,
+                    "Success (first interview)": interview,
                     "Date Added to the Queue": added,
                     "Date Completed": completed,
                     "Date Applied": applied_on,

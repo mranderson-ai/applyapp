@@ -169,6 +169,7 @@ def test_applied_jobs_can_be_marked_as_a_first_interview(tmp_path, monkeypatch):
     headers = {"Host": "127.0.0.1", "Content-Type": "application/json"}
     marked = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/applied", headers, b"{}").body)
     assert marked["job"]["interview"] is False
+    assert marked["job"]["interview_mark"] == "tbd"
     too_soon = dispatch(app, "POST", f"/api/jobs/{waiting.sheet_row}/interview", headers, b"{}")
     assert too_soon.status == 400
     interviewed = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview", headers, b"{}").body)
@@ -178,7 +179,7 @@ def test_applied_jobs_can_be_marked_as_a_first_interview(tmp_path, monkeypatch):
     assert queue["interview_kpis"] == {"first_interviews": 1, "applied": 1, "conversion": 1.0}
     saved = load_workbook(tmp_path / "jobs.xlsx").active
     headers_row = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
-    interview_col = headers_row.index("First Interview") + 1
+    interview_col = headers_row.index("Success (first interview)") + 1
     assert saved.cell(ready.sheet_row, interview_col).value == "Yes"
     assert interviewed["job"]["interview_mark"] == "yes"
     declined = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview/no", headers, b"{}").body)
@@ -191,8 +192,8 @@ def test_applied_jobs_can_be_marked_as_a_first_interview(tmp_path, monkeypatch):
     assert too_soon_no.status == 400
     cleared = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview/clear", headers, b"{}").body)
     assert cleared["job"]["interview"] is False
-    assert cleared["job"]["interview_mark"] == ""
-    assert load_workbook(tmp_path / "jobs.xlsx").active.cell(ready.sheet_row, interview_col).value in ("", None)
+    assert cleared["job"]["interview_mark"] == "tbd"
+    assert load_workbook(tmp_path / "jobs.xlsx").active.cell(ready.sheet_row, interview_col).value == "TBD"
     again = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/interview", headers, b"{}").body)
     assert again["job"]["interview"] is True
     assert again["job"]["interview_mark"] == "yes"
@@ -230,7 +231,7 @@ def test_applied_jobs_can_be_marked_as_a_first_interview(tmp_path, monkeypatch):
             json.dumps({"action": "interview_clear", "sheet_rows": [waiting.sheet_row]}).encode(),
         ).body
     )
-    assert bulk_clear["updated"][0]["interview_mark"] == ""
+    assert bulk_clear["updated"][0]["interview_mark"] == "tbd"
 
 
 def test_mark_applied_adds_the_column_when_the_sheet_has_none(tmp_path, monkeypatch):
@@ -248,7 +249,9 @@ def test_mark_applied_adds_the_column_when_the_sheet_has_none(tmp_path, monkeypa
     headers = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
     headers = [header for header in headers if header]
     assert "Posting Text" in headers
-    assert headers[-1] == "Applied"
+    assert "Applied" in headers
+    assert headers[-1] == "Success (first interview)"
+    assert saved.cell(2, headers.index("Success (first interview)") + 1).value == "TBD"
     applied_col = headers.index("Applied") + 1
     resume_col = headers.index("Resume") + 1
     status_col = headers.index("Status") + 1
@@ -306,7 +309,8 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         assert b"Mark pending and run again later" in script
         assert b"Interview yes" in script
         assert b"Interview no" in script
-        assert b"Clear interview" in script
+        assert b"Success (first interview)" in script
+        assert b"TBD" in script
         assert b"Number of Jobs Applied" in script
         assert b"Number of First Interviews" in script
         assert b"First Interview Conversion Rate" in script
