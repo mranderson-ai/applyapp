@@ -115,6 +115,37 @@ def test_old_workbook_gains_step_dates_and_keeps_the_finish_time(tmp_path):
     assert headers[-3:] == ["Date Added to the Queue", "Date Completed", "Date Applied"]
 
 
+def test_old_interview_header_is_renamed_and_a_six_week_tbd_becomes_no(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    from applyapp.queue import fetch_all_jobs
+
+    path = tmp_path / "jobs.xlsx"
+    old = (datetime.now(timezone.utc) - timedelta(weeks=6, days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Job Postings", "Status", "Applied", "First Interview", "Date Applied"])
+    sheet.append(["https://jobs.example.com/old", "ready_for_review", "Yes", "TBD", old])
+    sheet.append(["https://jobs.example.com/new", "ready_for_review", "Yes", "", fresh])
+    sheet.append(["https://jobs.example.com/booked", "ready_for_review", "Yes", "Yes", old])
+    workbook.save(path)
+
+    settings = Settings(job_queue="local", local_jobs_path=str(path))
+    jobs = {job.job_url: job for job in fetch_all_jobs(settings)}
+    assert jobs["https://jobs.example.com/old"].interview == "No"
+    assert jobs["https://jobs.example.com/new"].interview == "TBD"
+    assert jobs["https://jobs.example.com/booked"].interview == "Yes"
+    saved = load_workbook(path).active
+    headers = [saved.cell(1, col).value for col in range(1, 6)]
+    assert headers[3] == "Success (first interview)"
+    assert saved.cell(2, 4).value == "No"
+    assert saved.cell(3, 4).value == "TBD"
+    assert saved.cell(4, 4).value == "Yes"
+    formulas = [str(item.formula1) for item in saved.data_validations.dataValidation]
+    assert any("TBD,Yes,No" in formula for formula in formulas)
+
+
 def test_google_queue_still_requires_a_sheet_and_oauth():
     settings = Settings(job_queue="google", document_store="google", google_sheet_id="")
     assert "GOOGLE_SHEET_ID" in queue_errors(settings)

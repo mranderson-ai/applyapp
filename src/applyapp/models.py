@@ -31,7 +31,7 @@ class JobRow(BaseModel):
     cover_letter_doc_url: str = ""
     # The Applied column is the human's own record that they submitted this one.
     applied: str = ""
-    # The First Interview column is the human's record that this application booked one.
+    # Success (first interview): Yes counts, No is a declined interview, TBD is unknown.
     interview: str = ""
     # Step dates. Stored as UTC timestamps in the matching sheet columns.
     date_added: str = ""
