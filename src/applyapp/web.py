@@ -458,7 +458,7 @@ def _queue_payload(app: ReviewApp) -> dict:
 def _bulk(app: ReviewApp, payload: dict) -> dict:
     action = str(payload.get("action") or "")
     if action not in {"requeue", "applied", "interview", "interview_no", "interview_clear"}:
-        raise ValueError("Choose return to queue, mark applied, interview yes, interview no, or clear interview.")
+        raise ValueError("Choose return to queue, mark applied, interview yes, interview no, or TBD.")
     rows = payload.get("sheet_rows")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Choose at least one job.")

@@ -8,7 +8,7 @@ update kwargs → columns; the Sheet turns those into A1 cells and the workbook
 writes them in place.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from applyapp.config import Settings
@@ -37,14 +37,17 @@ APPLIED_HEADER = "Applied"
 APPLIED_HEADERS = ("applied",)
 APPLIED_MARK = "Yes"
 APPLIED_NOTE = "Yes after you submit this application yourself. ApplyApp does not submit it."
-INTERVIEW_HEADER = "First Interview"
-INTERVIEW_HEADERS = ("first interview", "interview")
+INTERVIEW_HEADER = "Success (first interview)"
+INTERVIEW_HEADERS = ("success (first interview)", "first interview", "interview")
 INTERVIEW_MARK = "Yes"
 INTERVIEW_NO = "No"
+INTERVIEW_TBD = "TBD"
+INTERVIEW_WEEKS = 6
 INTERVIEW_NOTE = (
-    "Yes when this application books a first interview. "
-    "No when it does not, including a rejection. Leave the cell blank until you know. "
-    "ApplyApp does not book it."
+    "TBD when you mark the row applied and do not yet know. "
+    "Yes when this application books a first interview. ApplyApp counts only Yes. "
+    "No when the employer replied and a first interview was declined. "
+    "A TBD still open 6 weeks after Date Applied is written No."
 )
 DATE_ADDED_HEADER = "Date Added to the Queue"
 DATE_ADDED_HEADERS = ("date added to the queue",)
@@ -99,18 +102,85 @@ def cell_is_applied(value: str) -> bool:
 
 
 def cell_is_interview(value: str) -> bool:
-    """True when the First Interview cell means this application booked one."""
+    """True only for Yes. TBD and No are not a first interview."""
     return interview_mark(value) == "yes"
 
 
 def interview_mark(value: str) -> str:
-    """`yes`, `no`, or blank. Blank includes TBD and an empty cell."""
+    """`yes`, `no`, `tbd`, or blank."""
     norm = _norm(value)
     if norm in _INTERVIEW_YES:
         return "yes"
     if norm in _INTERVIEW_NO:
         return "no"
+    if norm == "tbd":
+        return "tbd"
     return ""
+
+
+def parse_queue_time(value: str) -> datetime | None:
+    """UTC time from a Date Applied cell. None when the cell is empty or not a timestamp."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        parsed = None
+        for pattern in ("%m/%d/%Y", "%m/%d/%Y %H:%M:%S", "%m/%d/%Y %H:%M"):
+            try:
+                parsed = datetime.strptime(text, pattern)
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def interview_maintenance_writes(rows: list[list[str]], *, now: datetime | None = None) -> list[tuple[str, str]]:
+    """Keep Success (first interview) on TBD, Yes, or No for applied rows.
+
+    A blank cell on an applied row is TBD: you do not know yet. TBD becomes No
+    when Date Applied is 6 weeks old or older. Yes and No are left as written.
+    """
+    if not rows:
+        return []
+    headers = rows[0]
+    interview_col = _col_index(headers, INTERVIEW_HEADERS)
+    if interview_col is None:
+        return []
+    applied_col = _col_index(headers, APPLIED_HEADERS)
+    status_col = _col_index(headers, STATUS_HEADERS)
+    date_col = _col_index(headers, DATE_APPLIED_HEADERS)
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    cutoff = moment.astimezone(timezone.utc) - timedelta(weeks=INTERVIEW_WEEKS)
+    writes: list[tuple[str, str]] = []
+    for index, row in enumerate(rows[1:], start=2):
+        def cell(col: int | None, source: list[str] = row) -> str:
+            if col is None or col >= len(source):
+                return ""
+            return str(source[col]).strip()
+
+        mark = interview_mark(cell(interview_col))
+        if mark in {"yes", "no"}:
+            continue
+        applied = cell_is_applied(cell(applied_col)) or cell(status_col).lower() == "applied"
+        if not applied:
+            continue
+        stamped = parse_queue_time(cell(date_col))
+        if stamped is not None and stamped <= cutoff:
+            writes.append((_a1(interview_col, index), INTERVIEW_NO))
+            continue
+        if mark == "":
+            writes.append((_a1(interview_col, index), INTERVIEW_TBD))
+    return writes
 
 
 def _a1(col_index: int, row: int) -> str:
@@ -152,11 +222,22 @@ def _prepared_grid(settings: Settings) -> list[list[str]]:
     ensure_posting_text_column(settings)
     ensure_date_columns(settings)
     rows = _read_grid(settings)
+    if rows and _interview_header_needs_rename(rows[0]):
+        align_interview_column(settings)
+        rows = _read_grid(settings)
     writes = completed_date_backfill(rows)
+    writes.extend(interview_maintenance_writes(rows))
     if not writes:
         return rows
     _write_cells(settings, writes)
     return _read_grid(settings)
+
+
+def _interview_header_needs_rename(headers: list[str]) -> bool:
+    column = _col_index(headers, INTERVIEW_HEADERS)
+    if column is None:
+        return False
+    return _norm(str(headers[column])) != _norm(INTERVIEW_HEADER)
 
 
 def _write_cells(settings: Settings, updates: list[tuple[str, str]]) -> None:
@@ -536,17 +617,87 @@ def applied_column_requests(sheet_id: int, insert_at: int) -> list[dict]:
     ]
 
 
+def interview_validation_request(sheet_id: int, column: int) -> dict:
+    """Dropdown for one Success (first interview) column. `column` is 0-based."""
+    return {
+        "setDataValidation": {
+            "range": {
+                "sheetId": sheet_id,
+                "startRowIndex": 1,
+                "endRowIndex": 1000,
+                "startColumnIndex": column,
+                "endColumnIndex": column + 1,
+            },
+            "rule": {
+                "condition": {
+                    "type": "ONE_OF_LIST",
+                    "values": [
+                        {"userEnteredValue": INTERVIEW_TBD},
+                        {"userEnteredValue": INTERVIEW_MARK},
+                        {"userEnteredValue": INTERVIEW_NO},
+                    ],
+                },
+                "showCustomUi": True,
+                "strict": True,
+                "inputMessage": INTERVIEW_NOTE,
+            },
+        }
+    }
+
+
+def interview_rename_requests(sheet_id: int, column: int) -> list[dict]:
+    """Rename an existing First Interview header and set its dropdown. `column` is 0-based."""
+    return [
+        {
+            "updateCells": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 0,
+                    "endRowIndex": 1,
+                    "startColumnIndex": column,
+                    "endColumnIndex": column + 1,
+                },
+                "rows": [
+                    {
+                        "values": [
+                            {
+                                "userEnteredValue": {"stringValue": INTERVIEW_HEADER},
+                                "note": INTERVIEW_NOTE,
+                            }
+                        ]
+                    }
+                ],
+                "fields": "userEnteredValue,note",
+            }
+        },
+        {
+            "updateDimensionProperties": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "dimension": "COLUMNS",
+                    "startIndex": column,
+                    "endIndex": column + 1,
+                },
+                "properties": {"pixelSize": 220},
+                "fields": "pixelSize",
+            }
+        },
+        interview_validation_request(sheet_id, column),
+    ]
+
+
 def interview_column_requests(sheet_id: int, insert_at: int) -> list[dict]:
-    """Batch request that appends a First Interview header. `insert_at` is 0-based."""
+    """Batch request that appends a Success (first interview) header. `insert_at` is 0-based."""
     requests = applied_column_requests(sheet_id, insert_at)
     requests[1]["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]["stringValue"] = INTERVIEW_HEADER
     requests[1]["updateCells"]["rows"][0]["values"][0]["note"] = INTERVIEW_NOTE
-    requests[2]["updateDimensionProperties"]["properties"]["pixelSize"] = 150
+    requests[2]["updateDimensionProperties"]["properties"]["pixelSize"] = 220
+    requests.append(interview_validation_request(sheet_id, insert_at))
     return requests
 
 
-def ensure_interview_column(settings: Settings) -> int:
-    """0-based First Interview column. Adds the header when the Sheet does not have one."""
+def align_interview_column(settings: Settings) -> None:
+    """Rename First Interview on the live Sheet and set the TBD, Yes, No dropdown."""
     service = sheets_service(settings)
     spreadsheet_id = _sheet_id(settings)
     meta = service.spreadsheets().get(
@@ -555,7 +706,37 @@ def ensure_interview_column(settings: Settings) -> int:
     ).execute()
     sheets = meta.get("sheets") or []
     if not sheets:
-        raise RuntimeError("The queue has no First Interview column.")
+        return
+    props = sheets[0]["properties"]
+    gid = props["sheetId"]
+    title = props["title"].replace("'", "''")
+    result = (
+        service.spreadsheets()
+        .values()
+        .get(spreadsheetId=spreadsheet_id, range=f"'{title}'!1:1")
+        .execute()
+    )
+    headers = (result.get("values") or [[]])[0]
+    column = _col_index(headers, INTERVIEW_HEADERS)
+    if column is None or not _interview_header_needs_rename(headers):
+        return
+    service.spreadsheets().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"requests": interview_rename_requests(gid, column)},
+    ).execute()
+
+
+def ensure_interview_column(settings: Settings) -> int:
+    """0-based Success (first interview) column. Adds the header when the Sheet does not have one."""
+    service = sheets_service(settings)
+    spreadsheet_id = _sheet_id(settings)
+    meta = service.spreadsheets().get(
+        spreadsheetId=spreadsheet_id,
+        fields="sheets.properties",
+    ).execute()
+    sheets = meta.get("sheets") or []
+    if not sheets:
+        raise RuntimeError("The queue has no Success (first interview) column.")
     props = sheets[0]["properties"]
     gid = props["sheetId"]
     title = props["title"].replace("'", "''")

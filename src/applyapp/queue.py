@@ -43,7 +43,7 @@ LOCAL_HEADERS = [
     "Output",
     "Processed",
     "Applied",
-    "First Interview",
+    "Success (first interview)",
     "Date Added to the Queue",
     "Date Completed",
     "Date Applied",
@@ -143,22 +143,29 @@ def mark_applied(settings: Settings, sheet_row: int) -> JobRow:
     changes = {"applied": gsheets.APPLIED_MARK}
     if not gsheets.cell_is_applied(job.applied):
         changes["date_applied"] = now_iso()
+    if gsheets.interview_mark(job.interview) not in {"yes", "no"}:
+        if job.interview_col is None:
+            _ensure_interview_column(settings)
+            job = job_by_row(settings, sheet_row)
+            if job is None or job.interview_col is None:
+                raise RuntimeError("The queue has no Success (first interview) column.")
+        changes["interview"] = gsheets.INTERVIEW_TBD
     return update_job(settings, job, **changes)
 
 
 def mark_interview(settings: Settings, sheet_row: int) -> JobRow:
-    """Write Yes in First Interview. Only a job the person already applied to."""
+    """Write Yes in Success (first interview). Only a job the person already applied to."""
     return _set_interview(settings, sheet_row, gsheets.INTERVIEW_MARK)
 
 
 def decline_interview(settings: Settings, sheet_row: int) -> JobRow:
-    """Write No in First Interview. Only a job the person already applied to."""
+    """Write No in Success (first interview). Only a job the person already applied to."""
     return _set_interview(settings, sheet_row, gsheets.INTERVIEW_NO)
 
 
 def clear_interview(settings: Settings, sheet_row: int) -> JobRow:
-    """Clear First Interview on an applied row."""
-    return _set_interview(settings, sheet_row, "")
+    """Write TBD in Success (first interview). Only a job the person already applied to."""
+    return _set_interview(settings, sheet_row, gsheets.INTERVIEW_TBD)
 
 
 def _set_interview(settings: Settings, sheet_row: int, value: str) -> JobRow:
@@ -173,12 +180,12 @@ def _set_interview(settings: Settings, sheet_row: int, value: str) -> JobRow:
         _ensure_interview_column(settings)
         job = job_by_row(settings, sheet_row)
         if job is None or job.interview_col is None:
-            raise RuntimeError("The queue has no First Interview column.")
+            raise RuntimeError("The queue has no Success (first interview) column.")
     return update_job(settings, job, interview=value)
 
 
 def requeue_job(settings: Settings, sheet_row: int) -> JobRow:
-    """Clear Status, the file links, Applied, and First Interview so the row can run again."""
+    """Clear Status, the file links, Applied, and Success (first interview) so the row can run again."""
     job = job_by_row(settings, sheet_row)
     if job is None:
         raise KeyError(sheet_row)
@@ -258,8 +265,10 @@ def _read_local(settings: Settings) -> list[list[str]]:
     sheet = workbook.active
     changed = ensure_worksheet_posting_text(sheet)
     changed = ensure_worksheet_dates(sheet) or changed
+    changed = align_worksheet_interview(sheet) or changed
     rows = _rows_from_sheet(sheet)
     writes = gsheets.completed_date_backfill(rows)
+    writes.extend(gsheets.interview_maintenance_writes(rows))
     if writes:
         for cell, value in writes:
             _write_text_cell(sheet[cell], value)
@@ -348,7 +357,7 @@ def _create_workbook(path: Path) -> None:
     sheet.title = "Jobs"
     header_font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
     header_fill = PatternFill("solid", fgColor="1A2B44")
-    widths = [52, 22, 28, 48, 22, 16, 46, 46, 22, 40, 46, 22, 14, 18, 28, 22, 22]
+    widths = [52, 22, 28, 48, 22, 16, 46, 46, 22, 40, 46, 22, 14, 32, 28, 22, 22]
     for index, header in enumerate(LOCAL_HEADERS, start=1):
         cell = sheet.cell(1, index, header)
         cell.font = header_font
@@ -382,7 +391,7 @@ def _create_workbook(path: Path) -> None:
     validation.add(f"{status_col}2:{status_col}200")
     sheet.add_data_validation(validation)
     _add_applied_validation(sheet, LOCAL_HEADERS.index("Applied") + 1)
-    _add_interview_validation(sheet, LOCAL_HEADERS.index("First Interview") + 1)
+    _add_interview_validation(sheet, LOCAL_HEADERS.index("Success (first interview)") + 1)
     for row in range(2, 201):
         for col in range(1, len(LOCAL_HEADERS) + 1):
             sheet.cell(row, col).number_format = "@"
@@ -526,8 +535,46 @@ def _write_posting_text_header(sheet, column: int) -> None:
         sheet.cell(row, column).number_format = "@"
 
 
+def align_worksheet_interview(sheet) -> bool:
+    """Rename First Interview and keep a TBD, Yes, No dropdown on that column."""
+    last_col = sheet.max_column or 1
+    headers = [_cell_text(sheet.cell(1, col).value) for col in range(1, last_col + 1)]
+    while headers and not headers[-1]:
+        headers.pop()
+    index = gsheets.header_index(headers, gsheets.INTERVIEW_HEADERS)
+    if index is None:
+        return False
+    column = index + 1
+    changed = False
+    cell = sheet.cell(1, column)
+    if _cell_text(cell.value) != gsheets.INTERVIEW_HEADER:
+        cell.value = gsheets.INTERVIEW_HEADER
+        cell.comment = Comment(gsheets.INTERVIEW_NOTE, "ApplyApp", width=280, height=72)
+        sheet.column_dimensions[get_column_letter(column)].width = 32
+        changed = True
+    validation = _validation_for_column(sheet, column)
+    if validation is None:
+        _add_interview_validation(sheet, column)
+        changed = True
+    elif str(validation.formula1 or "").replace('"', "") != "TBD,Yes,No" or validation.errorTitle != gsheets.INTERVIEW_HEADER:
+        validation.formula1 = '"TBD,Yes,No"'
+        validation.error = "Use TBD, Yes, or No."
+        validation.errorTitle = gsheets.INTERVIEW_HEADER
+        validation.allow_blank = True
+        changed = True
+    return changed
+
+
+def _validation_for_column(sheet, column: int):
+    for validation in sheet.data_validations.dataValidation:
+        ranges = list(validation.sqref.ranges)
+        if len(ranges) == 1 and ranges[0].min_col == column and ranges[0].max_col == column:
+            return validation
+    return None
+
+
 def _ensure_interview_column(settings: Settings) -> int:
-    """0-based First Interview column. Adds the header when this workbook does not have one."""
+    """0-based Success (first interview) column. Adds the header when this workbook does not have one."""
     if _queue(settings) != "local":
         return gsheets.ensure_interview_column(settings)
     with _QUEUE_LOCK:
@@ -571,7 +618,7 @@ def _add_interview_validation(sheet, column: int) -> None:
     letter = get_column_letter(column)
     validation = DataValidation(type="list", formula1='"TBD,Yes,No"', allow_blank=True)
     validation.error = "Use TBD, Yes, or No."
-    validation.errorTitle = "First Interview"
+    validation.errorTitle = gsheets.INTERVIEW_HEADER
     validation.add(f"{letter}2:{letter}200")
     sheet.add_data_validation(validation)
 

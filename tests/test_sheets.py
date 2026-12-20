@@ -1,9 +1,15 @@
+from datetime import datetime, timezone
+
 from applyapp.google.sheets import (
     all_jobs_from_grid,
     applied_column_requests,
     blank_row,
     cell_is_applied,
+    cell_is_interview,
     completed_date_backfill,
+    interview_maintenance_writes,
+    interview_mark,
+    interview_rename_requests,
     job_field_writes,
     jobs_from_grid,
 )
@@ -200,3 +206,46 @@ def test_completed_date_backfill_copies_processed_for_finished_rows():
         ["https://jobs.example.com/c", "Fabrikam", "Writer", "", "", "", "", "error", "", "2026-12-04T16:00:00Z", "2026-12-02T15:00:00Z"],
     ]
     assert completed_date_backfill(rows) == [("K3", "2026-12-04T15:00:00Z")]
+
+
+def test_only_yes_counts_as_a_first_interview():
+    assert interview_mark("Yes") == "yes"
+    assert interview_mark("No") == "no"
+    assert interview_mark("TBD") == "tbd"
+    assert interview_mark("") == ""
+    assert cell_is_interview("Yes") is True
+    assert cell_is_interview("TBD") is False
+    assert cell_is_interview("No") is False
+
+
+def test_tbd_becomes_no_six_weeks_after_date_applied():
+    headers = ["Job Postings", "Status", "Applied", "First Interview", "Date Applied"]
+    rows = [
+        headers,
+        ["https://jobs.example.com/old", "ready_for_review", "Yes", "TBD", "2026-10-01T15:00:00Z"],
+        ["https://jobs.example.com/edge", "ready_for_review", "Yes", "TBD", "2026-10-09T15:00:00Z"],
+        ["https://jobs.example.com/fresh", "ready_for_review", "Yes", "TBD", "2026-10-10T15:00:00Z"],
+        ["https://jobs.example.com/blank", "ready_for_review", "Yes", "", "2026-11-01T15:00:00Z"],
+        ["https://jobs.example.com/yes", "ready_for_review", "Yes", "Yes", "2026-09-01T15:00:00Z"],
+        ["https://jobs.example.com/no", "ready_for_review", "Yes", "No", "2026-09-01T15:00:00Z"],
+        ["https://jobs.example.com/waiting", "ready_for_review", "No", "TBD", "2026-09-01T15:00:00Z"],
+        ["https://jobs.example.com/undated", "ready_for_review", "Yes", "", ""],
+    ]
+    now = datetime(2026, 11, 20, 15, 0, tzinfo=timezone.utc)
+    assert dict(interview_maintenance_writes(rows, now=now)) == {
+        "D2": "No",
+        "D3": "No",
+        "D5": "TBD",
+        "D9": "TBD",
+    }
+
+
+def test_renaming_the_interview_header_sets_the_dropdown():
+    requests = interview_rename_requests(7, 13)
+    header = requests[0]["updateCells"]["rows"][0]["values"][0]
+    assert header["userEnteredValue"]["stringValue"] == "Success (first interview)"
+    rule = requests[2]["setDataValidation"]["rule"]
+    values = [item["userEnteredValue"] for item in rule["condition"]["values"]]
+    assert values == ["TBD", "Yes", "No"]
+    assert rule["showCustomUi"] is True
+    assert requests[2]["setDataValidation"]["range"]["startColumnIndex"] == 13
