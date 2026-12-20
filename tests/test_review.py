@@ -298,6 +298,13 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         status, _headers, rail = _request(httpd, "GET", "/rail.js")
         assert status == 200
         assert b"applyapp-rail" in rail
+        status, _headers, css = _request(httpd, "GET", "/app.css")
+        assert status == 200
+        assert b"#e8b4d0" not in css
+        assert b"#f0b4c8" not in css
+        assert b"#1a2142" in css
+        assert b"#7b61ff" in css
+        assert b"Courier New" in css
         status, _headers, script = _request(httpd, "GET", "/app.js")
         assert status == 200
         assert b"Errors only" in script

@@ -21,17 +21,20 @@
 
 html, body { height: 100%; }
 
+html { background: var(--sidebar); }
+
 body {
   margin: 0;
   display: flex;
   flex-direction: column;
   padding: 16px;
   background:
-    radial-gradient(820px 420px at 12% 0%, #f0b4c8 0%, transparent 58%),
-    radial-gradient(760px 480px at 92% 100%, #9eb4f6 0%, transparent 52%),
-    linear-gradient(155deg, #e8b4d0, #cbb6ef 46%, #aeb8f3);
+    radial-gradient(900px 480px at 8% -8%, rgba(123, 97, 255, 0.28), transparent 62%),
+    radial-gradient(760px 440px at 100% 100%, rgba(58, 214, 255, 0.12), transparent 58%),
+    var(--sidebar);
   color: var(--ink);
   font: 15px/1.45 var(--sans);
+  scrollbar-color: #3a446c transparent;
 }
 
 ::selection { background: rgba(139, 124, 255, 0.45); }
@@ -44,6 +47,14 @@ body {
 button, input, textarea, select { font: inherit; }
 
 input::placeholder, textarea::placeholder { color: #7e88a6; }
+
+input:-webkit-autofill,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  box-shadow: 0 0 0 1000px var(--inset) inset;
+}
 
 .top {
   display: flex;
@@ -747,7 +758,7 @@ main {
   min-height: 6in;
   margin: 0 0 18px;
   padding: 0.65in 0.7in;
-  box-shadow: 0 16px 40px rgba(28, 36, 48, 0.08);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.38);
 }
 
 .page h3 {
@@ -805,7 +816,7 @@ main {
 
 .qa, .posting-text {
   white-space: pre-wrap;
-  font: 11pt/1.45 Calibri, "Segoe UI", sans-serif;
+  font: 14px/1.5 var(--sans);
   margin: 0;
   color: var(--ink);
 }
