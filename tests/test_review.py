@@ -369,7 +369,11 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         status, _headers, script = _request(httpd, "GET", "/app.js")
         assert status == 200
         assert b"Errors only" in script
-        assert b"filter-toggle" in script
+        assert b"table-toolbar" in script
+        assert b"toolbar-selection" in script
+        assert b"filter-query" in script
+        assert b"bulk-interview-select" in script
+        assert b"checkHead.hidden = onQueue" in script
         assert b"ATS keywords" in script
         assert b"Mark applied" in script
         assert b"Unmark applied" in script
