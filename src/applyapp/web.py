@@ -33,6 +33,7 @@ from applyapp.queue import (
     mark_applied,
     mark_interview,
     requeue_job,
+    unmark_applied,
     retry_job,
 )
 from applyapp.review import build_job, build_queue, resolve_target, source_labels
@@ -45,6 +46,7 @@ _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document
 _JOB = re.compile(r"^/api/jobs/(\d+)$")
 _JOB_RETRY = re.compile(r"^/api/jobs/(\d+)/retry$")
 _JOB_APPLIED = re.compile(r"^/api/jobs/(\d+)/applied$")
+_JOB_UNAPPLIED = re.compile(r"^/api/jobs/(\d+)/applied/clear$")
 _JOB_INTERVIEW_CLEAR = re.compile(r"^/api/jobs/(\d+)/interview/clear$")
 _JOB_INTERVIEW_NO = re.compile(r"^/api/jobs/(\d+)/interview/no$")
 _JOB_INTERVIEW = re.compile(r"^/api/jobs/(\d+)/interview$")
@@ -361,6 +363,10 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         if match:
             retry_job(app.settings, int(match.group(1)))
             return _json(200, build_job(app.settings, int(match.group(1))))
+        match = _JOB_UNAPPLIED.fullmatch(path)
+        if match:
+            unmark_applied(app.settings, int(match.group(1)))
+            return _json(200, build_job(app.settings, int(match.group(1))))
         match = _JOB_APPLIED.fullmatch(path)
         if match:
             mark_applied(app.settings, int(match.group(1)))
@@ -457,8 +463,8 @@ def _queue_payload(app: ReviewApp) -> dict:
 
 def _bulk(app: ReviewApp, payload: dict) -> dict:
     action = str(payload.get("action") or "")
-    if action not in {"requeue", "applied", "interview", "interview_no", "interview_clear"}:
-        raise ValueError("Choose return to queue, mark applied, interview yes, interview no, or TBD.")
+    if action not in {"requeue", "applied", "unmark", "interview", "interview_no", "interview_clear"}:
+        raise ValueError("Choose return to queue, mark applied, unmark applied, interview yes, interview no, or TBD.")
     rows = payload.get("sheet_rows")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Choose at least one job.")
@@ -477,6 +483,8 @@ def _bulk(app: ReviewApp, payload: dict) -> dict:
         try:
             if action == "requeue":
                 requeue_job(app.settings, raw)
+            elif action == "unmark":
+                unmark_applied(app.settings, raw)
             elif action == "interview":
                 mark_interview(app.settings, raw)
             elif action == "interview_no":

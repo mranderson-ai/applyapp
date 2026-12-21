@@ -959,8 +959,57 @@ main {
 
 .job-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
 }
+
+.job-table.col-resizing,
+.job-table.col-resizing * { user-select: none; }
+
+.job-table .th-label { display: block; padding-right: 8px; }
+
+.job-table .th-label,
+.job-table .company-line,
+.job-table .posting,
+.job-table .posting a,
+.job-table .clip,
+.job-table .step-date {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-table .posting a,
+.job-table .company-line { display: block; max-width: 100%; }
+
+.col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.col-resize[hidden] { display: none; }
+
+.col-resize::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+}
+
+.job-table th:hover .col-resize::after,
+.col-resize:hover::after,
+.col-resize:focus-visible::after,
+.job-table.col-resizing .col-resize::after { background: var(--cyan); }
 
 .interview-choice {
   font: inherit;
@@ -984,6 +1033,7 @@ main {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
+  overflow: hidden;
 }
 
 .job-table th {
@@ -1000,8 +1050,7 @@ main {
 .job-table tbody tr { cursor: pointer; }
 .job-table tbody tr:hover { background: rgba(123, 97, 255, 0.14); }
 .job-table a { color: var(--navy); }
-.job-table .posting { white-space: nowrap; }
-.check-col { width: 42px; }
+.check-col { width: 44px; }
 
 .job-table .pill {
   display: inline-block;

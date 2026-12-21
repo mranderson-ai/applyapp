@@ -153,6 +153,19 @@ def mark_applied(settings: Settings, sheet_row: int) -> JobRow:
     return update_job(settings, job, **changes)
 
 
+def unmark_applied(settings: Settings, sheet_row: int) -> JobRow:
+    """Clear Applied and Date Applied. The row returns to Completed with its files intact."""
+    job = job_by_row(settings, sheet_row)
+    if job is None:
+        raise KeyError(sheet_row)
+    if section_for(job) != "applied":
+        raise ValueError("Unmark applied on a job that is already applied.")
+    changes = {"applied": "", "date_applied": ""}
+    if (job.status or "").strip().lower() == "applied":
+        changes["status"] = "ready_for_review"
+    return update_job(settings, job, **changes)
+
+
 def mark_interview(settings: Settings, sheet_row: int) -> JobRow:
     """Write Yes in Success (first interview). Only a job the person already applied to."""
     return _set_interview(settings, sheet_row, gsheets.INTERVIEW_MARK)

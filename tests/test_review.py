@@ -9,7 +9,7 @@ from openpyxl import Workbook, load_workbook
 from applyapp.config import Settings
 from applyapp.coverage import keyword_coverage
 from applyapp.posting import UnsafeUrlError
-from applyapp.queue import append_job, fetch_all_jobs, mark_applied, requeue_job, retry_job, update_job
+from applyapp.queue import append_job, fetch_all_jobs, mark_applied, requeue_job, retry_job, section_for, unmark_applied, update_job
 from applyapp.review import build_job, build_queue
 from applyapp.runner import execute_run, process_jobs
 from applyapp.runs import load_record, record_from_state, save_record
@@ -234,6 +234,67 @@ def test_applied_jobs_can_be_marked_as_a_first_interview(tmp_path, monkeypatch):
     assert bulk_clear["updated"][0]["interview_mark"] == "tbd"
 
 
+def test_unmark_applied_returns_the_row_to_completed_and_clears_the_date(tmp_path, monkeypatch):
+    _allow_public(monkeypatch)
+    settings = _settings(tmp_path)
+    ready = append_job(settings, job_url="https://jobs.example.com/done", company="Northwind", role="Engineer")
+    waiting = append_job(settings, job_url="https://jobs.example.com/wait", company="Contoso", role="Analyst")
+    finished = "2026-12-01T12:00:00Z"
+    update_job(
+        settings,
+        ready,
+        status="ready_for_review",
+        resume_doc_url="file:///tmp/resume.docx",
+        cover_letter_doc_url="file:///tmp/cover.docx",
+        date_completed=finished,
+    )
+    update_job(settings, waiting, status="pending")
+    marked = mark_applied(settings, ready.sheet_row)
+    assert marked.date_applied
+    update_job(settings, marked, interview="Yes")
+    app = ReviewApp(settings)
+    headers = {"Host": "127.0.0.1", "Content-Type": "application/json"}
+    cleared = json.loads(dispatch(app, "POST", f"/api/jobs/{ready.sheet_row}/applied/clear", headers, b"{}").body)
+    job = cleared["job"]
+    assert job["section"] == "completed"
+    assert job["applied"] is False
+    assert job["date_applied"] == ""
+    assert job["date_completed"] == finished
+    assert job["resume_doc_url"] == "file:///tmp/resume.docx"
+    assert job["cover_letter_doc_url"] == "file:///tmp/cover.docx"
+    assert job["status"] == "ready_for_review"
+    assert job["interview_mark"] == "yes"
+    saved = load_workbook(tmp_path / "jobs.xlsx").active
+    header_row = [saved.cell(1, col).value for col in range(1, (saved.max_column or 1) + 1)]
+    assert saved.cell(ready.sheet_row, header_row.index("Date Applied") + 1).value in ("", None)
+    assert saved.cell(ready.sheet_row, header_row.index("Applied") + 1).value in ("", None)
+    assert saved.cell(ready.sheet_row, header_row.index("Date Completed") + 1).value == finished
+    assert saved.cell(ready.sheet_row, header_row.index("Success (first interview)") + 1).value == "Yes"
+    with pytest.raises(ValueError):
+        unmark_applied(settings, ready.sheet_row)
+    too_soon = dispatch(app, "POST", f"/api/jobs/{waiting.sheet_row}/applied/clear", headers, b"{}")
+    assert too_soon.status == 400
+    legacy = append_job(settings, job_url="https://jobs.example.com/legacy", company="Fabrikam", role="PM")
+    update_job(settings, legacy, status="applied", applied="Yes", date_applied="2026-12-02T00:00:00Z")
+    restored = unmark_applied(settings, legacy.sheet_row)
+    assert restored.status == "ready_for_review"
+    assert restored.date_applied == ""
+    assert section_for(restored) == "completed"
+    mark_applied(settings, ready.sheet_row)
+    bulk = json.loads(
+        dispatch(
+            app,
+            "POST",
+            "/api/jobs/bulk",
+            headers,
+            json.dumps({"action": "unmark", "sheet_rows": [ready.sheet_row, waiting.sheet_row]}).encode(),
+        ).body
+    )
+    assert bulk["updated"][0]["section"] == "completed"
+    assert bulk["updated"][0]["date_applied"] == ""
+    assert bulk["errors"][0]["sheet_row"] == waiting.sheet_row
+
+
 def test_mark_applied_adds_the_column_when_the_sheet_has_none(tmp_path, monkeypatch):
     _allow_public(monkeypatch)
     path = tmp_path / "jobs.xlsx"
@@ -311,6 +372,16 @@ def test_review_page_round_trip(tmp_path, monkeypatch):
         assert b"filter-toggle" in script
         assert b"ATS keywords" in script
         assert b"Mark applied" in script
+        assert b"Unmark applied" in script
+        assert b"bulk-unapplied" in script
+        assert b"applied/clear" in script
+        assert b"col-resize" in script
+        assert b"applyapp-columns" in script
+        assert b"table-layout: fixed" in css
+        assert b"text-overflow: ellipsis" in css
+        assert b"appliedButton.hidden = !onCompleted" in script
+        assert b"unmarkButton.hidden = !onApplied" in script
+        assert b'job.section === "completed" && !job.applied' in script
         assert b"Return to queue" in script
         assert b'class: "danger"' in script
         assert b"Mark pending and run again later" in script
