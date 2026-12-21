@@ -62,6 +62,13 @@ class Settings(BaseSettings):
     critique_api_key: str = ""
     critique_base_url: str = ""
 
+    # Job chat on a completed row. Blank inherits LLM_* and then the Anthropic defaults.
+    # The 7:00 run does not call this step.
+    chat_provider: str = ""
+    chat_model: str = ""
+    chat_api_key: str = ""
+    chat_base_url: str = ""
+
     google_sheet_id: str = ""
     # `google` is the Sheet. `local` is Agent Project Docs/Job Roles/jobs.xlsx with the same headers.
     job_queue: str = "google"

@@ -12,10 +12,12 @@ the queue rather than as prompt text. Both stores return the same file dicts
 
 import logging
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from applyapp.config import Settings
 from applyapp.docx_format import write_plain_docx, write_styled_docx
 from applyapp.google import drive as gdrive
+from applyapp.google.auth import parse_google_id
 
 STORES = ("google", "local")
 logger = logging.getLogger(__name__)
@@ -73,6 +75,19 @@ def create_styled_doc(settings: Settings, folder_id: str, title: str, blocks: li
         write_styled_docx(path, blocks)
         return path.resolve().as_uri()
     return gdrive.create_styled_doc(settings, folder_id, title, blocks)
+
+
+def replace_styled_file(settings: Settings, url: str, blocks: list[dict]) -> None:
+    """Overwrite the resume or cover letter the queue already points at."""
+    if _store(settings) == "local":
+        path = _existing_output_file(settings, url)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_styled_docx(path, blocks)
+        return
+    doc_id = parse_google_id(url)
+    if not doc_id or "/document/d/" not in url:
+        raise RuntimeError("That document link is not a Google Doc this page can update.")
+    gdrive.replace_styled_doc(settings, doc_id, blocks)
 
 
 def create_text_doc(settings: Settings, folder_id: str, title: str, body: str) -> str:
@@ -168,6 +183,21 @@ def _output_root(settings: Settings) -> Path:
     if not raw:
         raise RuntimeError("LOCAL_OUTPUT_DIR is missing.")
     return Path(raw).expanduser().resolve()
+
+
+def _existing_output_file(settings: Settings, url: str) -> Path:
+    """A finished file inside LOCAL_OUTPUT_DIR. A file URI or an absolute path."""
+    root = _output_root(settings)
+    parsed = urlparse(url.strip())
+    if parsed.scheme == "file":
+        path = Path(unquote(parsed.path)).resolve()
+    elif parsed.scheme:
+        raise RuntimeError("That document link is not a file this page can update.")
+    else:
+        path = Path(url).expanduser().resolve()
+    if path == root or not path.is_relative_to(root):
+        raise RuntimeError("Refusing to write outside LOCAL_OUTPUT_DIR.")
+    return path
 
 
 def _local_path(settings: Settings, folder_id: str, title: str) -> Path:
