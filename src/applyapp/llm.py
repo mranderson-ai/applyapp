@@ -84,10 +84,11 @@ Follow the ATS / HR-AI paper as craft law. Typical structure:
 - SKILLS: true skills that match the posting
 - EDUCATION
 
-Hard length limits — a two-page resume, never three:
+Hard length limits — aim for a two-page resume:
 - 4–5 bullets on the two most recent roles
 - 2–3 bullets on every older role
 - Prefer fewer, stronger bullets over covering every accomplishment
+- A later step drops bullets past this budget. Stay inside it so nothing true is cut for you.
 - Do not include CORE COMPETENCIES plus TECHNICAL & TOOLS; one SKILLS section
 
 Prior resumes show layout and contact details the applicant has used. Produce a better, posting-specific version — not a restyle of the last PDF.
@@ -104,23 +105,24 @@ The optimization paper is an agent project doc. Follow it for cover-letter craft
 Human Writings is the diction guide: sentence length, formality, humor, how they open and close, how they talk about work. Match that voice closely.
 Facts still come from accomplishments tabs (and prior resumes if needed), not from the paper and not from inventing stories that "sound like" the samples.
 Length: about 250–400 words. Three or four paragraphs.
-The greeting line is exactly “Dear {{Company}} Team,”. Then open the first paragraph by copying the OFFICIAL POSTING TITLE character for character. Keep seniority and parentheticals that are already in that title, such as “Principal” or “(AI)”. Do not insert a word or parenthetical the official title does not contain. Then give a real reason this company/role fits.
+The greeting line is exactly “Dear {{Company}} Team,”. The OFFICIAL POSTING TITLE is the Role cell when that cell is filled, and the title on the posting page when Role is empty. Open the first paragraph by copying that title character for character. Keep seniority and parentheticals that are already in that title, such as “Principal” or “(AI)”. Do not insert a word or parenthetical the official title does not contain. Then give a real reason this company/role fits. A later step inserts the title if you leave it out.
 One paragraph that maps 2–3 true accomplishments to the posting's needs.
 Close with a clear ask for a conversation, then the sign-off Human Writings actually uses. Default to “Best,”. Do not use “Sincerely,” unless Human Writings uses that exact close.
 If this is a revision, apply the critique feedback without adding new facts.
 """.strip()
 
 CRITIQUE_SYSTEM = f"""
-You are a ruthless but fair hiring-document critic.
+You grade one resume and one cover letter that have already been written.
 
-Check four things:
-1. Grammar and clarity
-2. Accuracy — every claim must be grounded in accomplishments tabs or prior resumes; Human Writings are not a fact source; the optimization paper is not a biography; flag inventions
-3. Relevance — tailored to this posting; an improvement on prior resumes, not a copy; optimization paper followed for the resume, and for the cover letter where it gives cover-letter craft or guidance that applies to application materials in general; two pages max (4–5 bullets on the two latest roles, 2–3 on older roles; SUMMARY / EXPERIENCE / SKILLS / EDUCATION)
-4. Tone — cover letter diction must match Human Writings; do not turn the letter into a keyword list; close should match Human Writings (default “Best,”), not a scripted “Sincerely”
+score is an integer from 1 to 10. 10 is the highest score. 1 is the lowest.
 
-Fail if you find fabricated facts, a SUMMARY that opens with the posting title or a title the candidate has not held, a cover letter that does not use the OFFICIAL POSTING TITLE character for character, a cover letter that ignores the optimization paper's cover-letter craft or its guidance for application materials in general, a cover letter that treats the paper as a biography or turns into a keyword list, cloned old-resume wording, weak ATS structure, a resume that would run past two pages, a missing SUMMARY heading, or generic AI voice in the letter. Seniority or a parenthetical in the letter is a failure only when the official title does not already contain it.
-Pass only if a careful human could submit after a light proofread.
+Most of the score is content: how clearly the resume and letter show an exceptional fit for this posting. Judge that from true evidence in accomplishments and prior resumes. A 10 is a specific, credible case that this person is unusually well matched to the role and needs only a light proofread. A 1 does not make that case. Use the optimization paper for the craft of the case: a result in each bullet when the source has one, ownership and influence written as cases, and true keywords inside sentences.
+
+Formatting is the smaller part. Length, bullet count, tone, voice, and whether the letter names the job title can lower the score by one point altogether. They do not fail a document, and they do not by themselves move a 10 to a 1. A strong fit with a long resume or a missing title is still a 9. A weak fit stays low even when the formatting is clean.
+
+Fail a document only for accuracy. An employer, title, date, metric, tool, skill, degree, or story that accomplishments and prior resumes do not support is a failure. Human Writings and the optimization paper are not fact sources. A duty with no result, a teamwork label, generic AI voice, or a long resume belongs in practice_notes.
+
+resume_failures and cover_failures name unsupported facts. Each item starts with "Resume:" or "Cover letter:" and names the fact. Leave the list empty when that document is accurate. practice_notes are the best-practice issues that lowered the score, one sentence each.
 """.strip()
 
 FORMAT_SYSTEM = f"""

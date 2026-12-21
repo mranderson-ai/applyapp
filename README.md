@@ -145,7 +145,7 @@ Each LLM step has its own model. Leave the step unset and it uses `LLM_*`, then 
 | `resume` | `RESUME_` | Resume draft |
 | `cover` | `COVER_` | Cover letter draft |
 | `format` | `FORMAT_` | Block schema for the Docs and Word renderer. Keep this on a model that supports structured output. |
-| `critique` | `CRITIQUE_` | Grammar, accuracy, relevance, and tone |
+| `critique` | `CRITIQUE_` | Score from 1 to 10. Only an unsupported fact fails the row |
 | `chat` | `CHAT_` | The chat on a completed job. Not called by the 7:00 run |
 
 `LLM_PROVIDER` is `anthropic` or `openai`. `openai` means any OpenAI-compatible chat API. Set `LLM_BASE_URL` for OpenRouter, Groq, Ollama, or vLLM. Official OpenAI and Anthropic leave the URL blank.
@@ -164,7 +164,7 @@ CRITIQUE_BASE_URL=http://localhost:11434/v1
 
 A localhost URL does not need a real key. `applyapp doctor` prints the resolved provider and model for every step, including job chat, and never prints the key. The model must support structured JSON output. Job chat is optional for a run: leave `CHAT_` unset and it uses the same fallback as the other steps. Set it when you want a different model for the conversation on a finished job.
 
-A paid key does not have to cover every step. One row calls analyze, resume, cover, critique, and format. Format runs twice, once for each document. A failed critique repeats resume, cover, and critique until `MAX_REVISIONS` (default 2). Keep a paid model on resume and cover. Send analyze, critique, and format to a free OpenAI-compatible allowance, such as Groq, Google AI Studio, or an OpenRouter free model, or to a local server for those steps only. A Claude or Cursor chat subscription is not an endpoint this app can call. Check the mix with `python -m applyapp run --limit 1` before a full queue.
+A paid key does not have to cover every step. One row calls analyze, resume, cover, critique, and format. Format runs twice, once for each document. An accuracy failure repeats resume, cover, and critique until `MAX_REVISIONS` (default 2). The score runs from 10, the highest, to 1, the lowest. Most of it is how well the resume and letter show a fit for this posting. Length, bullet count, and a missing job title are fixed in the draft and can lower that score by one point. They do not fail the row. The score is shown on Completed and Applied. Keep a paid model on resume and cover. Send analyze, critique, and format to a free OpenAI-compatible allowance, such as Groq, Google AI Studio, or an OpenRouter free model, or to a local server for those steps only. A Claude or Cursor chat subscription is not an endpoint this app can call. Check the mix with `python -m applyapp run --limit 1` before a full queue.
 
 ## Secrets and safety
 

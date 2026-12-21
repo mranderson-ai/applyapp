@@ -538,6 +538,70 @@ def resume_length_feedback(text: str) -> str:
     )
 
 
+def cap_resume_bullets(text: str) -> tuple[str, list[str]]:
+    """Drop bullets past five on the two latest roles and three on older roles.
+
+    The note is empty when the draft was already inside that budget. Cutting
+    is a writing fix, not a failed critique.
+    """
+    role_date = re.compile(
+        rf"{MONTH}\s+\d{{4}}\s*[–\-—]\s*(?:Present|{MONTH}\s+\d{{4}})",
+        re.I,
+    )
+    bullet = re.compile(r"^\s*(?:[-*•]|–)\s+\S")
+    role = -1
+    count = 0
+    kept: list[str] = []
+    titles: dict[int, str] = {}
+    dropped: dict[int, int] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if role_date.search(stripped):
+            role += 1
+            count = 0
+            titles[role] = stripped
+            kept.append(line)
+            continue
+        if role >= 0 and bullet.match(stripped):
+            count += 1
+            cap = 5 if role < 2 else 3
+            if count > cap:
+                dropped[role] = dropped.get(role, 0) + 1
+                continue
+        kept.append(line)
+    notes = [
+        f"{titles[index]}: dropped {extra} extra bullets to keep {5 if index < 2 else 3}."
+        for index, extra in dropped.items()
+    ]
+    revised = "\n".join(kept)
+    if text.endswith("\n"):
+        revised += "\n"
+    return revised, notes
+
+
+def ensure_cover_title(text: str, title: str) -> tuple[str, str]:
+    """Name the official title in the letter when the draft left it out.
+
+    The Role cell is that title when it is filled. Otherwise the caller passes
+    the title taken from the posting page.
+    """
+    official = " ".join(title.split())
+    if not official or official.lower() in text.lower():
+        return text, ""
+    sentence = f"I am writing about the {official} role."
+    lines = text.splitlines()
+    inserted = False
+    revised: list[str] = []
+    for line in lines:
+        revised.append(line)
+        if not inserted and line.strip().lower().startswith("dear "):
+            revised.append(sentence)
+            inserted = True
+    if not inserted:
+        revised.insert(0, sentence)
+    return "\n".join(revised), f'Added the posting title "{official}" to the cover letter.'
+
+
 def _education_one_line(items: list[dict[str, str]]) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     i = 0

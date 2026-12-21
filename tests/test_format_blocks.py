@@ -1,5 +1,13 @@
 from applyapp.errors import error_message
-from applyapp.format_blocks import _today, cover_title_feedback, polish, resume_length_feedback, summary_opening_feedback
+from applyapp.format_blocks import (
+    _today,
+    cap_resume_bullets,
+    cover_title_feedback,
+    ensure_cover_title,
+    polish,
+    resume_length_feedback,
+    summary_opening_feedback,
+)
 
 
 def test_resume_adds_summary_caps_bullets_and_middot_contact():
@@ -209,6 +217,40 @@ Campus Ambassador — Jun 2019 – Dec 2021
     )
     assert "keep 5" in note
     assert "keep 3" in note
+    capped, cuts = cap_resume_bullets("""
+Partner Success Manager — Apr 2025 – Present
+- a
+- b
+- c
+- d
+- e
+- f
+Solutions Engineer — Jan 2022 – Mar 2025
+- a
+- b
+- c
+- d
+- e
+- f
+Campus Ambassador — Jun 2019 – Dec 2021
+- a
+- b
+- c
+- d
+""")
+    assert len(cuts) == 3
+    assert "- f" not in capped
+    assert "- d" not in capped.split("Campus Ambassador", 1)[1]
+    assert resume_length_feedback(capped) == ""
+
+
+def test_cover_letter_gains_the_posting_title_when_the_draft_omits_it():
+    fixed, note = ensure_cover_title("Dear Northwind Team,\nI build things.", "Partner Engineer")
+    assert "Partner Engineer" in fixed
+    assert "Added the posting title" in note
+    again, quiet = ensure_cover_title(fixed, "Partner Engineer")
+    assert quiet == ""
+    assert again == fixed
 
 
 def test_error_message_is_sheet_safe():

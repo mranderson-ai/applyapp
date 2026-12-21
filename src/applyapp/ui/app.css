@@ -527,6 +527,18 @@ main {
   color: var(--error);
 }
 
+.banner p, .practice-notes p { margin: 0; }
+
+.fail-reasons, .practice-notes ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.score-pill { font-weight: 700; }
+.score-pill.high { color: var(--ready); }
+.score-pill.mid { color: var(--pending); }
+.score-pill.low { color: var(--error); }
+
 .card {
   background: var(--card);
   border: 1px solid var(--line);

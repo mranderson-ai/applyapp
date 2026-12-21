@@ -115,12 +115,16 @@ def build_job(settings: Settings, sheet_row: int) -> dict:
         )
         return payload
     passes = _passes(record)
+    failures = _failure_reasons(record)
     payload.update(
         {
             "revision_count": int(record.get("revision_count") or 0),
             "pipeline": _pipeline(record, status),
             "fit": _fit(record),
             "keywords": _keywords(record),
+            "score": _score(record),
+            "critique_failures": failures,
+            "practice_notes": _practice_notes(record),
             "preview": {
                 "resume_blocks": record.get("resume_blocks") or [],
                 "cover_blocks": record.get("cover_blocks") or [],
@@ -130,7 +134,7 @@ def build_job(settings: Settings, sheet_row: int) -> dict:
             },
             "posting_text": record.get("posting_text") or "",
             "passes": passes,
-            "banner": _banner(passes, status),
+            "banner": _banner(passes, status, record),
         }
     )
     return payload
@@ -188,6 +192,8 @@ def _summary(job: JobRow, *, status: str, has_record: bool, record: dict | None 
         "section": section_for(job),
         "keywords": _keyword_brief(record) if record else None,
         "fit": _fit_brief(record) if record else None,
+        "score": _score(record) if record else None,
+        "critique_passed": _critique_passed(record) if record else None,
     }
 
 
@@ -299,12 +305,64 @@ def _passes(record: dict) -> dict[str, bool] | None:
     }
 
 
-def _banner(passes: dict[str, bool] | None, status: str) -> str:
-    if not passes or status != "ready_for_review":
+def _banner(passes: dict[str, bool] | None, status: str, record: dict | None = None) -> str:
+    if status != "ready_for_review":
         return ""
-    if passes["resume_pass"] and passes["cover_letter_pass"]:
+    reasons = _failure_reasons(record or {})
+    if not reasons:
         return ""
-    return "Critique did not pass. The files were still written for you to proofread."
+    return "Critique failed. " + " ".join(reasons)
+
+
+def _critique(record: dict | None) -> dict:
+    if not record:
+        return {}
+    return _mapping(record.get("critique"))
+
+
+def _score(record: dict | None) -> int | None:
+    value = _critique(record).get("score")
+    try:
+        score = int(value)
+    except (TypeError, ValueError):
+        return None
+    if 1 <= score <= 10:
+        return score
+    return None
+
+
+def _critique_passed(record: dict | None) -> bool | None:
+    critique = _critique(record)
+    if not critique:
+        return None
+    if "resume_failures" in critique or "cover_failures" in critique:
+        return not _failure_reasons(record or {})
+    if "resume_pass" not in critique and "cover_letter_pass" not in critique:
+        return None
+    return bool(critique.get("resume_pass")) and bool(critique.get("cover_letter_pass"))
+
+
+def _failure_reasons(record: dict) -> list[str]:
+    critique = _critique(record)
+    if "resume_failures" in critique or "cover_failures" in critique:
+        return _string_list(critique.get("resume_failures")) + _string_list(critique.get("cover_failures"))
+    reasons: list[str] = []
+    if critique.get("resume_pass") is False:
+        reasons.append(_legacy_reason("Resume", critique.get("resume_feedback"), critique.get("accuracy_notes")))
+    if critique.get("cover_letter_pass") is False:
+        reasons.append(_legacy_reason("Cover letter", critique.get("cover_letter_feedback"), critique.get("tone_notes")))
+    return [item for item in reasons if item]
+
+
+def _legacy_reason(label: str, feedback: object, notes: object) -> str:
+    text = " ".join(str(feedback or "").split()) or " ".join(str(notes or "").split())
+    if text:
+        return f"{label}: {text}"
+    return f"{label}: the critique recorded a failure and did not name the unsupported fact."
+
+
+def _practice_notes(record: dict) -> list[str]:
+    return _string_list(_critique(record).get("practice_notes"))
 
 
 def _string_list(value: object) -> list[str]:

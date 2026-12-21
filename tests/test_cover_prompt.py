@@ -70,12 +70,18 @@ def test_resume_prompt_still_gets_the_paper_without_voice():
 
 
 def test_cover_and_critique_follow_the_paper_and_match_diction():
-    for text in (COVER_LETTER_SYSTEM, CRITIQUE_SYSTEM):
-        assert "cover-letter craft" in text
-        assert "application materials in general" in text
-        assert "Human Writings" in text
-        assert "diction" in text
-        assert "keyword list" in text
-        assert "biography" in text
+    assert "cover-letter craft" in COVER_LETTER_SYSTEM
+    assert "application materials in general" in COVER_LETTER_SYSTEM
+    assert "Human Writings" in COVER_LETTER_SYSTEM
+    assert "diction" in COVER_LETTER_SYSTEM
+    assert "keyword list" in COVER_LETTER_SYSTEM
+    assert "biography" in COVER_LETTER_SYSTEM
+    assert "1 to 10" in CRITIQUE_SYSTEM
+    assert "10 is the highest" in CRITIQUE_SYSTEM
+    assert "one point" in CRITIQUE_SYSTEM
+    assert "exceptional fit" in CRITIQUE_SYSTEM
+    assert "unsupported" in CRITIQUE_SYSTEM
+    assert "do not fail" in CRITIQUE_SYSTEM.lower()
+    assert "optimization paper" in CRITIQUE_SYSTEM
     assert "like the ATS paper" not in COVER_LETTER_SYSTEM
     assert "not like the resume or the ATS paper" not in CRITIQUE_SYSTEM
