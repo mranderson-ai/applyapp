@@ -463,8 +463,12 @@ def test_ready_row_shows_fit_keywords_and_preview(tmp_path, monkeypatch):
     assert detail["preview"]["resume_blocks"][0]["text"] == "Alex Rivera"
     assert "QA notes" in detail["preview"]["qa_notes"] or "proofread" in detail["preview"]["qa_notes"]
     assert detail["banner"]
+    assert detail["critique_failures"]
+    assert "Resume:" in detail["critique_failures"][0]
+    assert detail["score"] is None
     assert detail["pipeline"][-1]["state"] == "done"
     listed = build_queue(settings)["jobs"][0]
+    assert listed["score"] is None
     assert listed["keywords"]["covered"] == 2
     assert listed["keywords"]["total"] == 3
     assert "Python" in listed["keywords"]["sample"]

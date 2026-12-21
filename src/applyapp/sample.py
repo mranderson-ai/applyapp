@@ -240,7 +240,14 @@ def _record(
             },
             "resume": {"full_text": resume_text, "omitted_requirements": gaps},
             "cover_letter": {"full_text": f"Dear {company} Team,", "omitted_requirements": []},
-            "critique": {"resume_pass": resume_pass, "cover_letter_pass": cover_pass},
+            "critique": {
+                "score": 8 if resume_pass and cover_pass else 3,
+                "resume_pass": resume_pass,
+                "cover_letter_pass": cover_pass,
+                "resume_failures": [] if resume_pass else ["Resume: the operations program is not in the accomplishments."],
+                "cover_failures": [] if cover_pass else ["Cover letter: the brand-systems claim is not in the accomplishments."],
+                "practice_notes": [] if resume_pass and cover_pass else ["The draft is shorter than a person would submit."],
+            },
             "formatted_resume": {
                 "blocks": [
                     {"kind": "name", "text": "Alex Rivera"},

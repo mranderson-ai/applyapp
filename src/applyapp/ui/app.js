@@ -298,7 +298,7 @@ function applyProcessing(changes) {
 }
 
 function stamp(job) {
-  return [job.status, job.applied, interviewMark(job), job.section, job.processed_at, job.date_added, job.date_completed, job.date_applied, job.error, job.has_record, job.resume_doc_url, job.cover_letter_doc_url].join("|");
+  return [job.status, job.applied, interviewMark(job), job.section, job.processed_at, job.date_added, job.date_completed, job.date_applied, job.error, job.has_record, job.resume_doc_url, job.cover_letter_doc_url, job.score, job.critique_passed].join("|");
 }
 
 function renderMenu() {
@@ -582,6 +582,7 @@ const COLUMNS = [
   { key: "date", label: "Date added", id: "step-date-col", min: 128, share: 16 },
   { key: "keywords", label: "Keywords", min: 110, share: 14 },
   { key: "fit", label: "Fit", min: 110, share: 10 },
+  { key: "score", label: "Score", id: "score-col", min: 72, share: 8 },
   { key: "interview", label: "Success (first interview)", id: "interview-col", min: 148, share: 16 },
 ];
 const COLUMN_WIDTHS_KEY = "applyapp-columns";
@@ -610,7 +611,7 @@ function columnHead(column) {
 }
 
 function flexibleKeys() {
-  return COLUMNS.filter((column) => column.share && (column.key !== "interview" || state.section === "applied")).map((column) => column.key);
+  return COLUMNS.filter((column) => column.share && (column.key !== "interview" || state.section === "applied") && (column.key !== "score" || state.section !== "queue")).map((column) => column.key);
 }
 
 function columnMin(key) {
@@ -1023,6 +1024,7 @@ function paintRows() {
   interviewSelect.disabled = none || !onApplied;
 
   document.getElementById("interview-col").hidden = !onApplied;
+  document.getElementById("score-col").hidden = state.section === "queue";
   const dateLabel = document.querySelector("#step-date-col .th-label");
   dateLabel.textContent = stepDateLabel();
   dateLabel.title = stepDateLabel();
@@ -1109,10 +1111,23 @@ function jobLine(job) {
     clipCell(localDate(stepDateValue(job)) || "—", "step-date"),
     clipCell(keywordLine(job)),
     clipCell(fitLine(job)),
+    scoreCell(job),
     interviewCell(job),
   );
   row.addEventListener("click", () => selectRow(job.sheet_row));
   return row;
+}
+
+function scoreCell(job) {
+  const cell = el("td", { class: "score-col" });
+  cell.hidden = state.section === "queue";
+  if (state.section === "queue" || typeof job.score !== "number") {
+    if (state.section !== "queue") cell.append(document.createTextNode("—"));
+    return cell;
+  }
+  const tone = job.score >= 8 ? "high" : job.score >= 5 ? "mid" : "low";
+  cell.append(el("span", { class: `score-pill ${tone}` }, [`${job.score}/10`]));
+  return cell;
 }
 
 function interviewMark(job) {
@@ -1318,6 +1333,10 @@ function renderDetail(data, token) {
   if (interviewMark(job) === "yes") statusRow.append(el("p", { class: "status interview" }, ["First interview"]));
   if (interviewMark(job) === "no") statusRow.append(el("p", { class: "status declined" }, ["No interview"]));
   if (interviewMark(job) === "tbd") statusRow.append(el("p", { class: "status pending" }, ["TBD"]));
+  if (typeof data.score === "number") {
+    const tone = data.score >= 8 ? "high" : data.score >= 5 ? "mid" : "low";
+    statusRow.append(el("p", { class: `status score-pill ${tone}` }, [`Score ${data.score}/10`]));
+  }
   head.append(statusRow);
   const titleRow = el("div", { class: "title-row" });
   titleRow.append(el("h2", {}, [title]));
@@ -1345,7 +1364,24 @@ function renderDetail(data, token) {
   if (data.viewable) main.append(fileBar(job.sheet_row, data.files || {}));
   if (job.section === "completed" || job.section === "applied") main.append(actionBar(job));
   if (data.error) main.append(el("p", { class: "banner error", role: "alert" }, [data.error]));
-  if (data.banner) main.append(el("p", { class: "banner", role: "status" }, [data.banner]));
+  if ((data.critique_failures || []).length) {
+    const failed = el("div", { class: "banner error", role: "alert" });
+    failed.append(el("p", {}, ["Critique failed."]));
+    const reasons = el("ul", { class: "fail-reasons" });
+    data.critique_failures.forEach((reason) => reasons.append(el("li", {}, [reason])));
+    failed.append(reasons);
+    main.append(failed);
+  } else if (data.banner) {
+    main.append(el("p", { class: "banner", role: "status" }, [data.banner]));
+  }
+  if ((data.practice_notes || []).length) {
+    const notes = el("div", { class: "note practice-notes" });
+    notes.append(el("p", {}, ["Score notes"]));
+    const list = el("ul");
+    data.practice_notes.forEach((item) => list.append(el("li", {}, [item])));
+    notes.append(list);
+    main.append(notes);
+  }
   if (data.note) main.append(el("p", { class: "note" }, [data.note]));
   if (!data.viewable) return;
   if (data.pipeline) main.append(pipeline(data.pipeline));

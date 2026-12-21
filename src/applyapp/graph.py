@@ -5,8 +5,8 @@ Loading reads the seed folder and Agent Project Docs (Drive listing or a local
 folder walk, plus PDF/xlsx text).
 Analyze waits for both. The model for each later step is chosen in llm.py.
 Resume is written before the cover letter so the letter can stay shorter and not
-re-derive the whole career. Critique may loop back to the writer a bounded number
-of times; format/upload never run until that loop exits.
+re-derive the whole career. An accuracy failure may loop back to the writer a bounded number
+of times. Length and title are fixed before that grade. Format and upload never run until that loop exits.
 
 `_bind` closes over Settings because LangGraph nodes only receive state. Compile
 once per `applyapp run` and invoke it per queue row.

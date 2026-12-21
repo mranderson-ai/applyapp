@@ -146,10 +146,26 @@ class TailoredDocument(BaseModel):
 
 
 class Critique(BaseModel):
-    """Critic pass. Either boolean can fail and send the writer around again."""
+    """A 1–10 grade. Only unsupported facts fail a document and send it back to the writer."""
 
-    resume_pass: bool
-    cover_letter_pass: bool
+    score: int = Field(
+        default=5,
+        description="Integer from 1 to 10. 10 is ready to submit. Length and tone lower it and do not fail the document.",
+    )
+    resume_failures: list[str] = Field(
+        default_factory=list,
+        description='Unsupported facts in the resume. Each item starts with "Resume:". Empty when the resume is accurate.',
+    )
+    cover_failures: list[str] = Field(
+        default_factory=list,
+        description='Unsupported facts in the cover letter. Each item starts with "Cover letter:". Empty when the letter is accurate.',
+    )
+    practice_notes: list[str] = Field(
+        default_factory=list,
+        description="Best-practice issues that lowered the score: length, tone, structure, voice. Not accuracy failures.",
+    )
+    resume_pass: bool = True
+    cover_letter_pass: bool = True
     grammar_notes: str = ""
     accuracy_notes: str = ""
     relevance_notes: str = ""
