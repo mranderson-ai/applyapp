@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlparse
 
 from applyapp.config import Settings
 from applyapp.coverage import keyword_coverage
-from applyapp.models import JobRow
+from applyapp.models import JobRow, rehome_match_gaps
 from applyapp.posting import validate_public_url
 from applyapp.google.sheets import cell_is_applied, cell_is_interview, interview_mark
 from applyapp.queue import fetch_all_jobs, job_by_row, jobs_path, section_for
@@ -223,7 +223,7 @@ def _file_url(job: JobRow, record: dict | None, which: str) -> str:
 
 
 def _fit(record: dict) -> dict:
-    analysis = _mapping(record.get("analysis"))
+    analysis = rehome_match_gaps(_mapping(record.get("analysis")))
     omitted = [{"source": "resume", "text": item} for item in record.get("resume_omitted") or []]
     omitted.extend({"source": "cover", "text": item} for item in record.get("cover_omitted") or [])
     return {
