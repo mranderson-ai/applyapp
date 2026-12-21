@@ -559,6 +559,169 @@ function showList() {
   renderList();
 }
 
+const COLUMNS = [
+  { key: "check", min: 44 },
+  { key: "posting", label: "Posting", min: 160, share: 22 },
+  { key: "company", label: "Company", min: 140, share: 18 },
+  { key: "role", label: "Role", min: 140, share: 20 },
+  { key: "date", label: "Date added", id: "step-date-col", min: 128, share: 16 },
+  { key: "keywords", label: "Keywords", min: 110, share: 14 },
+  { key: "fit", label: "Fit", min: 110, share: 10 },
+  { key: "interview", label: "Success (first interview)", id: "interview-col", min: 148, share: 16 },
+];
+const COLUMN_WIDTHS_KEY = "applyapp-columns";
+
+function columnHead(column) {
+  const attrs = {};
+  if (column.key === "check") attrs.class = "check-col";
+  if (column.id) attrs.id = column.id;
+  const th = el("th", attrs);
+  if (column.key === "check") {
+    th.append(el("input", { id: "select-all", type: "checkbox", "aria-label": "Select all visible jobs" }));
+    return th;
+  }
+  th.append(el("span", { class: "th-label", title: column.label }, [column.label]));
+  if (column.key !== "interview") {
+    th.append(el("span", {
+      class: "col-resize",
+      role: "separator",
+      tabindex: "0",
+      "aria-orientation": "vertical",
+      "aria-label": `Resize ${column.label}`,
+      "data-col": column.key,
+    }));
+  }
+  return th;
+}
+
+function flexibleKeys() {
+  return COLUMNS.filter((column) => column.share && (column.key !== "interview" || state.section === "applied")).map((column) => column.key);
+}
+
+function columnMin(key) {
+  const column = COLUMNS.find((item) => item.key === key);
+  return column && column.min ? column.min : 80;
+}
+
+function readColumnShares() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COLUMN_WIDTHS_KEY) || "null");
+    if (!parsed || typeof parsed !== "object") return null;
+    return parsed;
+  } catch (err) {
+    return null;
+  }
+}
+
+function columnShares(keys) {
+  const stored = readColumnShares();
+  const weights = keys.map((key) => {
+    const saved = stored && Number(stored[key]);
+    if (saved > 0) return saved;
+    return COLUMNS.find((column) => column.key === key).share;
+  });
+  const total = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+  return Object.fromEntries(keys.map((key, index) => [key, weights[index] / total]));
+}
+
+function applyColumnWidths() {
+  const table = document.querySelector(".job-table");
+  if (!table) return;
+  const keys = flexibleKeys();
+  const shares = columnShares(keys);
+  const checkShare = 0.045;
+  table.querySelectorAll("col").forEach((col) => {
+    const key = col.dataset.col;
+    if (key === "check") col.style.width = `${checkShare * 100}%`;
+    else if (!keys.includes(key)) col.style.width = "0px";
+    else col.style.width = `${(shares[key] * (1 - checkShare) * 100).toFixed(3)}%`;
+  });
+  const last = keys[keys.length - 1];
+  table.querySelectorAll(".col-resize").forEach((handle) => {
+    handle.hidden = handle.dataset.col === last;
+  });
+}
+
+function saveColumnShares() {
+  const table = document.querySelector(".job-table");
+  if (!table) return;
+  const stored = readColumnShares() || {};
+  flexibleKeys().forEach((key) => {
+    const col = table.querySelector(`col[data-col="${key}"]`);
+    const width = col ? col.getBoundingClientRect().width : 0;
+    if (width > 0) stored[key] = Math.round(width);
+  });
+  try {
+    localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(stored));
+  } catch (err) {
+    /* The list still resizes for this visit when storage is blocked. */
+  }
+}
+
+function resizePair(leftKey, delta) {
+  const keys = flexibleKeys();
+  const rightKey = keys[keys.indexOf(leftKey) + 1];
+  const table = document.querySelector(".job-table");
+  if (!rightKey || !table) return;
+  const width = table.getBoundingClientRect().width || 1;
+  const leftCol = table.querySelector(`col[data-col="${leftKey}"]`);
+  const rightCol = table.querySelector(`col[data-col="${rightKey}"]`);
+  const leftPx = leftCol.getBoundingClientRect().width;
+  const rightPx = rightCol.getBoundingClientRect().width;
+  let nextLeft = leftPx + delta;
+  nextLeft = Math.max(columnMin(leftKey), Math.min(leftPx + rightPx - columnMin(rightKey), nextLeft));
+  const nextRight = leftPx + rightPx - nextLeft;
+  leftCol.style.width = `${(nextLeft / width) * 100}%`;
+  rightCol.style.width = `${(nextRight / width) * 100}%`;
+}
+
+function bindColumnResize(handle) {
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || handle.hidden) return;
+    const leftKey = handle.dataset.col;
+    if (!flexibleKeys().includes(leftKey) || flexibleKeys().indexOf(leftKey) === flexibleKeys().length - 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const table = handle.closest("table");
+    const startX = event.clientX;
+    let lastX = startX;
+    table.classList.add("col-resizing");
+    handle.setPointerCapture(event.pointerId);
+    function finish(ev) {
+      if (ev.type === "pointermove") {
+        resizePair(leftKey, ev.clientX - lastX);
+        lastX = ev.clientX;
+        return;
+      }
+      table.classList.remove("col-resizing");
+      handle.removeEventListener("pointermove", finish);
+      handle.removeEventListener("pointerup", finish);
+      handle.removeEventListener("pointercancel", finish);
+      saveColumnShares();
+    }
+    handle.addEventListener("pointermove", finish);
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", finish);
+  });
+  handle.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      localStorage.removeItem(COLUMN_WIDTHS_KEY);
+    } catch (err) {
+      /* Reset still applies the default shares below. */
+    }
+    applyColumnWidths();
+  });
+  handle.addEventListener("keydown", (event) => {
+    const step = event.key === "ArrowRight" ? 24 : event.key === "ArrowLeft" ? -24 : 0;
+    if (!step || handle.hidden) return;
+    event.preventDefault();
+    resizePair(handle.dataset.col, step);
+    saveColumnShares();
+  });
+}
+
 function listShell() {
   const wrap = el("div", { class: "job-list" });
   const kpis = el("div", { id: "interview-kpis", class: "kpis" });
@@ -590,6 +753,7 @@ function listShell() {
   bulk.append(
     el("button", { type: "button", id: "bulk-requeue", class: "danger" }, ["Return to queue"]),
     el("button", { type: "button", id: "bulk-applied", class: "text-button" }, ["Mark applied"]),
+    el("button", { type: "button", id: "bulk-unapplied", class: "quiet" }, ["Unmark applied"]),
     el("button", { type: "button", id: "bulk-interview", class: "text-button" }, ["Interview yes"]),
     el("button", { type: "button", id: "bulk-interview-no", class: "quiet declined" }, ["Interview no"]),
     el("button", { type: "button", id: "bulk-interview-clear", class: "quiet" }, ["Mark TBD"]),
@@ -599,20 +763,11 @@ function listShell() {
   error.hidden = true;
   const tableWrap = el("div", { id: "table-wrap", class: "table-wrap" });
   const table = el("table", { class: "job-table" });
+  const cols = el("colgroup");
+  COLUMNS.forEach((column) => cols.append(el("col", { "data-col": column.key })));
   const headRow = el("tr");
-  const checkHead = el("th", { class: "check-col" });
-  checkHead.append(el("input", { id: "select-all", type: "checkbox", "aria-label": "Select all visible jobs" }));
-  headRow.append(
-    checkHead,
-    el("th", {}, ["Posting"]),
-    el("th", {}, ["Company"]),
-    el("th", {}, ["Role"]),
-    el("th", { id: "step-date-col" }, ["Date added"]),
-    el("th", {}, ["Keywords"]),
-    el("th", {}, ["Fit"]),
-    el("th", { id: "interview-col" }, ["Success (first interview)"]),
-  );
-  table.append(el("thead", {}, [headRow]), el("tbody", { id: "job-rows" }));
+  COLUMNS.forEach((column) => headRow.append(columnHead(column)));
+  table.append(cols, el("thead", {}, [headRow]), el("tbody", { id: "job-rows" }));
   tableWrap.append(table);
   wrap.append(kpis, head, bulk, error, el("p", { id: "list-empty", class: "empty" }), tableWrap);
   return wrap;
@@ -690,7 +845,9 @@ function bindList() {
   });
   document.getElementById("bulk-requeue").addEventListener("click", () => bulkAction("requeue"));
   document.getElementById("bulk-applied").addEventListener("click", () => bulkAction("applied"));
+  document.getElementById("bulk-unapplied").addEventListener("click", () => bulkAction("unmark"));
   document.getElementById("bulk-interview").addEventListener("click", () => bulkAction("interview"));
+  document.querySelectorAll(".col-resize").forEach(bindColumnResize);
   document.getElementById("bulk-interview-no").addEventListener("click", () => bulkAction("interview_no"));
   document.getElementById("bulk-interview-clear").addEventListener("click", () => bulkAction("interview_clear"));
 }
@@ -735,15 +892,24 @@ function paintRows() {
   all.disabled = visible.length === 0;
   const none = state.checked.size === 0;
   const onApplied = state.section === "applied";
+  const onCompleted = state.section === "completed";
   document.getElementById("bulk-requeue").disabled = none;
-  document.getElementById("bulk-applied").disabled = none;
+  const appliedButton = document.getElementById("bulk-applied");
+  appliedButton.hidden = !onCompleted;
+  appliedButton.disabled = none || !onCompleted;
+  const unmarkButton = document.getElementById("bulk-unapplied");
+  unmarkButton.hidden = !onApplied;
+  unmarkButton.disabled = none || !onApplied;
   ["bulk-interview", "bulk-interview-no", "bulk-interview-clear"].forEach((id) => {
     const button = document.getElementById(id);
     button.hidden = !onApplied;
     button.disabled = none;
   });
   document.getElementById("interview-col").hidden = !onApplied;
-  document.getElementById("step-date-col").textContent = stepDateLabel();
+  const dateLabel = document.querySelector("#step-date-col .th-label");
+  dateLabel.textContent = stepDateLabel();
+  dateLabel.title = stepDateLabel();
+  applyColumnWidths();
   paintInterviewKpis(onApplied);
   document.getElementById("list-title").textContent = { queue: "Queue", completed: "Completed", applied: "Applied" }[state.section] || "Queue";
   paintSearchToggle();
@@ -801,18 +967,21 @@ function jobLine(job) {
   });
   checkCell.append(box);
   const [pillClass, pillLabel] = pillFor(job);
-  const company = el("td");
-  company.append(el("span", { class: `pill ${pillClass}` }, [pillLabel]));
-  company.append(document.createTextNode(job.company ? ` ${job.company}` : " —"));
+  const company = el("td", { class: "company" });
+  const companyLine = el("span", { class: "company-line" });
+  if (job.company) companyLine.title = job.company;
+  companyLine.append(el("span", { class: `pill ${pillClass}` }, [pillLabel]));
+  companyLine.append(document.createTextNode(job.company ? ` ${job.company}` : " —"));
+  company.append(companyLine);
   if (job.error) company.append(el("span", { class: "cell-sub" }, [job.error]));
   row.append(
     checkCell,
     postingCell(job),
     company,
-    el("td", {}, [job.role || "—"]),
-    el("td", { class: "step-date" }, [localDate(stepDateValue(job)) || "—"]),
-    el("td", {}, [keywordLine(job)]),
-    el("td", {}, [fitLine(job)]),
+    clipCell(job.role || "—"),
+    clipCell(localDate(stepDateValue(job)) || "—", "step-date"),
+    clipCell(keywordLine(job)),
+    clipCell(fitLine(job)),
     interviewCell(job),
   );
   row.addEventListener("click", () => selectRow(job.sheet_row));
@@ -867,14 +1036,27 @@ function setInterview(row, mark) {
   return api(`/api/jobs/${row}/${interviewPath(mark)}`, { method: "POST", body: "{}" }).then(() => refresh());
 }
 
+function clipCell(text, className) {
+  const value = text == null || text === "" ? "—" : String(text);
+  const attrs = { class: className || "clip" };
+  if (value !== "—") attrs.title = value;
+  return el("td", attrs, [value]);
+}
+
 function postingCell(job) {
   const cell = el("td", { class: "posting" });
   const href = safeHttp(job.job_url);
   if (!href) {
+    if (job.job_url) cell.title = job.job_url;
     cell.append(document.createTextNode(job.job_url || "—"));
     return cell;
   }
-  const link = el("a", { href, target: "_blank", rel: "noopener noreferrer" }, [linkLabel(job.job_url)]);
+  const link = el("a", {
+    href,
+    target: "_blank",
+    rel: "noopener noreferrer",
+    title: job.job_url,
+  }, [linkLabel(job.job_url)]);
   link.addEventListener("click", (event) => event.stopPropagation());
   cell.append(link);
   return cell;
@@ -898,13 +1080,15 @@ async function bulkAction(action) {
   const rows = [...state.checked];
   const note = document.getElementById("bulk-note");
   if (!rows.length) return;
-  if (action === "requeue") {
+  if (action === "requeue" || action === "unmark") {
     const count = rows.length;
     const noun = count === 1 ? "job" : "jobs";
-    const ok = window.confirm(`Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, Applied, Success (first interview), Date Completed, and Date Applied.`);
-    if (!ok) return;
+    const message = action === "unmark"
+      ? `Unmark ${count} ${noun} as applied? ${count === 1 ? "It returns" : "They return"} to Completed and Date Applied is cleared.`
+      : `Return ${count} ${noun} to the queue? That clears the status, the resume and cover letter links, Applied, Success (first interview), Date Completed, and Date Applied.`;
+    if (!window.confirm(message)) return;
   }
-  ["bulk-requeue", "bulk-applied", "bulk-interview", "bulk-interview-no", "bulk-interview-clear"].forEach((id) => {
+  ["bulk-requeue", "bulk-applied", "bulk-unapplied", "bulk-interview", "bulk-interview-no", "bulk-interview-clear"].forEach((id) => {
     document.getElementById(id).disabled = true;
   });
   try {
@@ -919,6 +1103,7 @@ async function bulkAction(action) {
     const errors = result.errors || [];
     if (errors.length) box.textContent = errors.map((item) => `Row ${item.sheet_row}: ${item.error}`).join(" ");
     else if (action === "applied") box.textContent = "Marked applied. Those rows are now under Applied.";
+    else if (action === "unmark") box.textContent = "Unmarked. Those rows are back under Completed.";
     else if (action === "interview") box.textContent = "Marked interview yes.";
     else if (action === "interview_no") box.textContent = "Marked interview no.";
     else if (action === "interview_clear") box.textContent = "Marked TBD.";
@@ -1085,13 +1270,24 @@ function actionBar(job) {
   const bar = el("div", { class: "actions" });
   const note = el("p", { id: "action-note", class: "muted" }, [
     job.section === "applied"
-      ? "Applied is Yes on this row. Yes records a booked first interview. No records that the employer replied and declined a first interview. TBD means you do not know yet. Returning it to the queue clears Applied, Success (first interview), the status, the resume and cover letter links, Date Completed, and Date Applied."
-      : "Mark applied after you submit it yourself. Return to queue clears the status and the resume and cover letter links.",
+      ? "Applied is Yes on this row. Unmark applied returns it to Completed and clears Date Applied. Yes records a booked first interview. No records that the employer replied and declined a first interview. TBD means you do not know yet. Returning it to the queue clears Applied, Success (first interview), the status, the resume and cover letter links, Date Completed, and Date Applied."
+      : job.section === "completed"
+        ? "Mark applied after you submit it yourself. Return to queue clears the status and the resume and cover letter links."
+        : "This job is still in the queue. Mark applied is available after it is completed.",
   ]);
   let mark = null;
+  let unmark = null;
   const interviewButtons = [];
   const back = el("button", { type: "button", class: "danger" }, ["Return to queue"]);
-  if (!job.applied) {
+  if (job.section === "applied") {
+    unmark = el("button", { type: "button", class: "quiet" }, ["Unmark applied"]);
+    unmark.addEventListener("click", () => {
+      const ok = window.confirm("Unmark this job as applied? It returns to Completed and Date Applied is cleared.");
+      if (!ok) return;
+      runAction(job.sheet_row, "applied/clear", [unmark, mark, ...interviewButtons, back]);
+    });
+  }
+  if (job.section === "completed" && !job.applied) {
     mark = el("button", { type: "button", class: "text-button" }, ["Mark applied"]);
     mark.addEventListener("click", () => runAction(job.sheet_row, "applied", [mark, ...interviewButtons, back]));
   }
@@ -1110,7 +1306,7 @@ function actionBar(job) {
       }, [label]);
       button.addEventListener("click", () => {
         if (button.getAttribute("aria-pressed") === "true") return;
-        runAction(job.sheet_row, path, [mark, ...interviewButtons, back]);
+        runAction(job.sheet_row, path, [unmark, mark, ...interviewButtons, back]);
       });
       interviewButtons.push(button);
     });
@@ -1118,9 +1314,10 @@ function actionBar(job) {
   back.addEventListener("click", () => {
     const ok = window.confirm("Return this job to the queue? That clears the status, the resume and cover letter links, Applied, Success (first interview), Date Completed, and Date Applied.");
     if (!ok) return;
-    runAction(job.sheet_row, "requeue", [mark, ...interviewButtons, back]);
+    runAction(job.sheet_row, "requeue", [unmark, mark, ...interviewButtons, back]);
   });
   if (mark) bar.append(mark);
+  if (unmark) bar.append(unmark);
   interviewButtons.forEach((button) => bar.append(button));
   if (mark || interviewButtons.length) bar.append(el("span", { class: "action-split", "aria-hidden": "true" }));
   bar.append(back, note);
