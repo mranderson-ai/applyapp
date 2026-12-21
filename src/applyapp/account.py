@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from applyapp.config import Settings, write_private_text
 from applyapp.errors import redact_secrets
-from applyapp.llm import STEPS, ModelConfigError, resolve_model
+from applyapp.llm import CHAT_STEP, STEPS, ModelConfigError, resolve_model
 from applyapp.queue import fetch_all_jobs, needs_google
 
 STEP_LABELS = {
@@ -22,6 +22,7 @@ STEP_LABELS = {
     "cover": "Cover letter",
     "format": "Format",
     "critique": "Critique",
+    "chat": "Job chat",
 }
 _AUTH_NAMES = {
     "anthropic_api_key": "Anthropic",
@@ -47,12 +48,14 @@ def build_account(settings: Settings, notices: list[str] | None = None, *, sampl
         return _sample_account()
     notes = [redact_secrets(item).strip() for item in (notices or []) if str(item).strip()]
     steps = [_step_view(settings, step) for step in STEPS]
-    auths = _auth_views(settings, steps, notes)
+    chat = _step_view(settings, CHAT_STEP)
+    auths = _auth_views(settings, [*steps, chat], notes)
     return {
         "sample": False,
         "updates_enabled": True,
         "auths": auths,
         "steps": steps,
+        "chat": chat,
         "attention": sum(1 for item in auths if item["status"] in {"error", "needs_update"}),
     }
 
@@ -74,7 +77,7 @@ def collect_notices(settings: Settings, last_message: str = "") -> list[str]:
 
 def apply_step(settings: Settings, env_path: Path, step: str, fields: dict) -> Settings:
     """Save one step's provider, model, and optional base URL and key."""
-    if step not in STEPS:
+    if step not in (*STEPS, CHAT_STEP):
         raise ValueError("Unknown workflow step.")
     provider = str(fields.get("provider") or "").strip().lower()
     model = str(fields.get("model") or "").strip()
@@ -288,7 +291,7 @@ def _auth_name(auth_id: str) -> str:
 def _auth_env_name(auth_id: str) -> str:
     if auth_id in _AUTH_NAMES:
         return auth_id.upper()
-    if auth_id.startswith("step:") and auth_id.split(":", 1)[1] in STEPS:
+    if auth_id.startswith("step:") and auth_id.split(":", 1)[1] in (*STEPS, CHAT_STEP):
         return f"{auth_id.split(':', 1)[1].upper()}_API_KEY"
     return ""
 
@@ -360,6 +363,19 @@ def _sample_account() -> dict:
         }
         for step in STEPS
     ]
+    chat = {
+        "step": CHAT_STEP,
+        "label": STEP_LABELS[CHAT_STEP],
+        "provider": "anthropic",
+        "model": "claude-sonnet-5",
+        "base_url": "",
+        "label_line": "anthropic / claude-sonnet-5",
+        "status": "ok",
+        "detail": "",
+        "auth_id": "anthropic_api_key",
+        "key_env": "ANTHROPIC_API_KEY",
+        "local": False,
+    }
     return {
         "sample": True,
         "updates_enabled": False,
@@ -371,7 +387,7 @@ def _sample_account() -> dict:
                 "kind": "api_key",
                 "status": "ok",
                 "detail": "Sample page. Sign-ins and model changes stay off until you open your own queue.",
-                "steps": [STEP_LABELS[step] for step in STEPS],
+                "steps": [STEP_LABELS[step] for step in (*STEPS, CHAT_STEP)],
                 "workflow_errors": [],
                 "can_update": False,
                 "update_label": "Replace key",
@@ -379,4 +395,5 @@ def _sample_account() -> dict:
             }
         ],
         "steps": steps,
+        "chat": chat,
     }

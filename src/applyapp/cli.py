@@ -20,6 +20,7 @@ from applyapp.documents import storage_checks
 from applyapp.queue import needs_google, queue_checks
 from applyapp.errors import redact_secrets
 from applyapp.google.auth import credentials, token_health
+from applyapp.llm import CHAT_STEP, ModelConfigError, resolve_model
 from applyapp.runner import execute_run, model_checks
 from applyapp.sample import sample_settings
 from applyapp.setup_home import ensure_configured, init_home, needs_interview
@@ -150,6 +151,15 @@ def _doctor(settings: Settings) -> int:
             checks.append((f"model {step}", False, "API key missing"))
         else:
             checks.append((f"model {step}", True, spec.label()))
+    try:
+        chat_spec = resolve_model(settings, CHAT_STEP)
+    except ModelConfigError as exc:
+        checks.append(("model chat", False, str(exc)))
+    else:
+        if not chat_spec.api_key:
+            checks.append(("model chat", False, "API key missing"))
+        else:
+            checks.append(("model chat", True, chat_spec.label()))
 
     ok = True
     for name, passed, detail in checks:

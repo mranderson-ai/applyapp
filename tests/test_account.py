@@ -53,7 +53,13 @@ def test_a_step_key_is_its_own_sign_in():
     assert resume["steps"] == ["Resume"]
     assert resume["status"] == "ok"
     assert "resume-secret" not in json.dumps(account)
-    assert _auth(account, "anthropic_api_key")["steps"] == ["Analyze", "Cover letter", "Format", "Critique"]
+    assert _auth(account, "anthropic_api_key")["steps"] == [
+        "Analyze",
+        "Cover letter",
+        "Format",
+        "Critique",
+        "Job chat",
+    ]
 
 
 def test_saving_a_model_writes_env_and_changes_the_step(tmp_path):

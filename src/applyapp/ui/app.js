@@ -357,7 +357,7 @@ function renderAccount() {
   page.append(el("p", { class: "note" }, [
     account.sample
       ? "This is the sample queue. Sign-ins and model changes open with your own queue."
-      : "Sign-ins used by a run, and the model on each step. A key is never shown back on this page.",
+      : "Sign-ins used by a run, the model on each step, and the model for job chat. A key is never shown back on this page.",
   ]));
   const signIn = account.google_sign_in || {};
   if (signIn.running || signIn.error || signIn.message) {
@@ -369,6 +369,11 @@ function renderAccount() {
   (account.auths || []).forEach((auth) => page.append(authCard(auth, account.updates_enabled)));
   page.append(el("h2", { class: "account-heading" }, ["Workflow models"]));
   (account.steps || []).forEach((step) => page.append(stepCard(step, account.updates_enabled)));
+  page.append(el("h2", { class: "account-heading" }, ["Job chat"]));
+  page.append(el("p", { class: "note" }, [
+    "The model for the chat on a completed job. It sees that posting, the resume, the cover letter, and your seed materials. The 7:00 run does not use it.",
+  ]));
+  if (account.chat) page.append(stepCard(account.chat, account.updates_enabled));
   main.replaceChildren(page);
   if (signIn.running) window.setTimeout(pollGoogleSignIn, 1500);
 }
@@ -1286,7 +1291,7 @@ function loadDetail(sheetRow) {
     .then((data) => {
       if (token !== state.detailToken) return;
       state.detailReady = true;
-      renderDetail(data);
+      renderDetail(data, token);
     })
     .catch((err) => {
       if (token !== state.detailToken) return;
@@ -1295,7 +1300,7 @@ function loadDetail(sheetRow) {
     });
 }
 
-function renderDetail(data) {
+function renderDetail(data, token) {
   const main = document.getElementById("detail");
   main.dataset.view = "detail";
   main.replaceChildren();
@@ -1345,13 +1350,138 @@ function renderDetail(data) {
   if (!data.viewable) return;
   if (data.pipeline) main.append(pipeline(data.pipeline));
   if (data.fit) main.append(fitCard(data.fit));
-  if (data.keywords) main.append(keywordCard(data.keywords));
-  if (data.preview) main.append(preview(data.preview, data.files || {}, job.sheet_row));
+  if (data.keywords) {
+    const keywords = keywordCard(data.keywords);
+    keywords.id = "job-keywords";
+    main.append(keywords);
+  }
+  if (data.preview) {
+    const pages = preview(data.preview, data.files || {}, job.sheet_row);
+    pages.id = "job-preview";
+    main.append(pages);
+  }
   if (data.posting_text) {
     const details = el("details", { class: "card posting" });
     details.append(el("summary", {}, ["Posting"]));
     details.append(el("pre", { class: "posting-text" }, [data.posting_text]));
     main.append(details);
+  }
+  appendChat(main, data, token);
+}
+
+function appendChat(main, data, token) {
+  const job = data.job || {};
+  if (job.section !== "completed" && job.section !== "applied") return;
+  const card = el("section", { class: "card chat-card", id: "job-chat" });
+  card.append(el("h2", {}, ["Job chat"]));
+  const status = el("p", { class: "meta", id: "chat-model" }, ["Loading chat"]);
+  const log = el("div", { class: "chat-log", id: "chat-log", role: "log", "aria-live": "polite" });
+  const error = el("p", { class: "form-error", id: "chat-error", role: "alert" });
+  card.append(status, log, error);
+  main.append(card);
+  if (!data.preview) {
+    status.textContent = "Chat opens once this job has a saved resume and cover letter.";
+    return;
+  }
+  api(`/api/jobs/${job.sheet_row}/chat`)
+    .then((chat) => {
+      if (token !== state.detailToken) return;
+      renderChat(card, job.sheet_row, chat, token);
+    })
+    .catch((err) => {
+      if (token !== state.detailToken) return;
+      status.textContent = "";
+      error.textContent = err.message;
+    });
+}
+
+function renderChat(card, row, chat, token) {
+  const status = card.querySelector("#chat-model");
+  const log = card.querySelector("#chat-log");
+  const error = card.querySelector("#chat-error");
+  error.textContent = "";
+  if (chat.sample) {
+    status.textContent = "Job chat is off on the sample queue. It opens on your own completed jobs.";
+    log.replaceChildren();
+    return;
+  }
+  status.textContent = chat.configured ? (chat.model || "") : (chat.detail || "Choose a model for Job chat on the Account page.");
+  if (!chat.configured) {
+    const button = el("button", { type: "button", class: "text-button" }, ["Choose a model"]);
+    button.addEventListener("click", () => showSection("account"));
+    card.insertBefore(button, log);
+  }
+  paintChat(log, chat.messages || []);
+  if (!chat.configured || card.querySelector(".chat-form")) return;
+  const form = el("form", { class: "chat-form" });
+  const input = el("textarea", {
+    name: "message",
+    rows: "3",
+    maxlength: "8000",
+    placeholder: "Ask for a change to the resume or cover letter, or paste a question from the application",
+  });
+  const button = el("button", { type: "submit", class: "text-button" }, ["Send"]);
+  form.append(input, button);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = input.value.trim();
+    if (!message) return;
+    error.textContent = "";
+    button.disabled = true;
+    input.disabled = true;
+    try {
+      const result = await api(`/api/jobs/${row}/chat`, {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      });
+      if (token !== state.detailToken) return;
+      input.value = "";
+      paintChat(log, result.messages || []);
+      if ((result.updated || []).length) await refreshChatDocuments(row);
+    } catch (err) {
+      if (token !== state.detailToken) return;
+      error.textContent = err.message;
+    } finally {
+      if (token !== state.detailToken) return;
+      button.disabled = false;
+      input.disabled = false;
+      input.focus();
+    }
+  });
+  card.append(form);
+}
+
+function paintChat(log, messages) {
+  log.replaceChildren();
+  if (!messages.length) {
+    log.append(el("p", { class: "muted" }, [
+      "This chat sees the posting, the resume, the cover letter, and your seed materials. Ask it to change a document, or to answer something else on the application.",
+    ]));
+    return;
+  }
+  messages.forEach((item) => {
+    log.append(el("div", { class: `chat-bubble ${item.role === "user" ? "user" : "assistant"}` }, [item.content || ""]));
+    const updated = item.updated || [];
+    if (!updated.length) return;
+    const names = updated.map((name) => (name === "cover" ? "cover letter" : name));
+    log.append(el("p", { class: "chat-updated" }, [`Updated the ${names.join(" and the ")}.`]));
+  });
+  log.scrollTop = log.scrollHeight;
+}
+
+async function refreshChatDocuments(row) {
+  const data = await api(`/api/jobs/${row}`);
+  const previewNode = document.getElementById("job-preview");
+  if (previewNode && data.preview) {
+    const next = preview(data.preview, data.files || {}, row);
+    next.id = "job-preview";
+    previewNode.replaceWith(next);
+  }
+  const keywords = document.getElementById("job-keywords");
+  if (keywords && data.keywords) {
+    const next = keywordCard(data.keywords);
+    next.id = "job-keywords";
+    keywords.replaceWith(next);
   }
 }
 

@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from applyapp.account import apply_api_key, apply_step, build_account, collect_notices
+from applyapp.chat import chat_status, send_message
 from applyapp.config import PROJECT_ROOT, Settings
 from applyapp.errors import redact_secrets
 from applyapp.google.auth import credentials
@@ -53,6 +54,7 @@ _JOB_INTERVIEW = re.compile(r"^/api/jobs/(\d+)/interview$")
 _JOB_REQUEUE = re.compile(r"^/api/jobs/(\d+)/requeue$")
 _JOB_OPEN = re.compile(r"^/api/jobs/(\d+)/open/(resume|cover|qa|folder)$")
 _JOB_FILE = re.compile(r"^/api/jobs/(\d+)/file/(resume|cover|qa)$")
+_JOB_CHAT = re.compile(r"^/api/jobs/(\d+)/chat$")
 _STATIC = {
     "index.html": "text/html; charset=utf-8",
     "app.css": "text/css; charset=utf-8",
@@ -333,6 +335,9 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
     match = _JOB_FILE.fullmatch(path)
     if method == "GET" and match:
         return _download(app, int(match.group(1)), match.group(2))
+    match = _JOB_CHAT.fullmatch(path)
+    if method == "GET" and match:
+        return _json(200, _chat_view(app, int(match.group(1))))
     if method == "POST":
         _require_json(headers)
         payload = _object(body)
@@ -390,6 +395,10 @@ def _dispatch(app: ReviewApp, method: str, target: str, headers, body: bytes) ->
         match = _JOB_OPEN.fullmatch(path)
         if match:
             return _json(200, _open(app, int(match.group(1)), match.group(2)))
+        match = _JOB_CHAT.fullmatch(path)
+        if match:
+            _refuse_sample(app)
+            return _json(200, send_message(app.settings, int(match.group(1)), str(payload.get("message") or "")))
     return _error(404, "Not found.")
 
 
@@ -404,9 +413,21 @@ def _account_payload(app: ReviewApp) -> dict:
     return payload
 
 
+def _chat_view(app: ReviewApp, sheet_row: int) -> dict:
+    if app.sample or hosted_review():
+        return {
+            "configured": False,
+            "model": "",
+            "detail": "Job chat opens on your own queue.",
+            "sample": True,
+            "messages": [],
+        }
+    return chat_status(app.settings, sheet_row)
+
+
 def _refuse_sample(app: ReviewApp) -> None:
     if app.sample or hosted_review():
-        raise RuntimeError("This sample page cannot change sign-ins or models. Open your own queue with python -m applyapp ui.")
+        raise RuntimeError("This sample page cannot change sign-ins, models, or job chat. Open your own queue with python -m applyapp ui.")
 
 
 def _start_google_sign_in(app: ReviewApp) -> dict:

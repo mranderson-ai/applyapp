@@ -192,3 +192,20 @@ class FormattedDocument(BaseModel):
         if isinstance(parsed, dict) and "blocks" in parsed:
             return parsed["blocks"]
         return parsed
+
+
+class JobChatReply(BaseModel):
+    """One turn on a completed job. Empty document fields mean leave that file alone."""
+
+    message: str = Field(
+        default="",
+        description="What to show the applicant. Answer the question, or say what you changed.",
+    )
+    resume: str = Field(
+        default="",
+        description="The complete replacement resume. An empty string leaves the resume as it is.",
+    )
+    cover_letter: str = Field(
+        default="",
+        description="The complete replacement cover letter. An empty string leaves the letter as it is.",
+    )
