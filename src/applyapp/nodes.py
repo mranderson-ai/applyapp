@@ -30,7 +30,7 @@ from applyapp.llm import (
     RESUME_SYSTEM,
     invoke_structured,
 )
-from applyapp.models import Critique, FormattedDocument, JobAnalysis, JobRow, TailoredDocument
+from applyapp.models import Critique, FormattedDocument, JobAnalysis, JobRow, TailoredDocument, rehome_match_gaps
 from applyapp.setup_home import with_bundled_guidance
 from applyapp.posting import fetch_posting as download_posting
 from applyapp.posting import pasted_description_error, posting_body_error
@@ -147,7 +147,7 @@ def analyze(state: JobState, settings: Settings) -> dict:
         ],
     )
     analysis = _lock_pasted_identity(result.model_dump(), job, bool(state.get("posting_from_paste")))
-    return {"analysis": analysis}
+    return {"analysis": rehome_match_gaps(analysis)}
 
 
 def write_resume(state: JobState, settings: Settings) -> dict:

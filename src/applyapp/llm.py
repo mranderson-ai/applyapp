@@ -62,7 +62,11 @@ You are a job-application strategist. Compare one public job posting against the
 
 {TRUTH_RULES}
 
-Use accomplishments tabs as the map of real experience. Note which prior-resume bullets are reusable vs which should be rewritten. List posting requirements that are not supported by facts and must not be invented.
+Use accomplishments tabs as the map of real experience. Note which prior-resume bullets are reusable vs which should be rewritten.
+
+Put each posting requirement in exactly one list:
+- overlap_with_seeds: the candidate meets it or has more than it asks. More years, a larger deal, or a broader role is a match. Write the ask, the supporting fact, and that it is a match.
+- gaps_do_not_fabricate: accomplishments and prior resumes do not support it, so it must not be invented. A match is never a gap. Do not explain a strength in this list.
 """.strip()
 
 RESUME_SYSTEM = f"""
