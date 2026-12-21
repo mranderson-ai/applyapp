@@ -349,8 +349,9 @@ def settle_critique(
         if text and text not in notes:
             notes.append(text)
     score = _clamp_score(raw.get("score"), failed=bool(resume_failures or cover_failures))
-    docks = (1 if cut_notes else 0) + (1 if title_note else 0) + (1 if style_notes else 0)
-    score = max(1, score - docks)
+    # Length, title, and tone together cost one point. Fit still sets the score.
+    formatting_fix = bool(cut_notes or title_note or style_notes)
+    score = max(1, score - (1 if formatting_fix else 0))
     if resume_failures or cover_failures:
         score = min(score, 4)
     return {

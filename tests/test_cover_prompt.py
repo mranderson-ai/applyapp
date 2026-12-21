@@ -77,6 +77,9 @@ def test_cover_and_critique_follow_the_paper_and_match_diction():
     assert "keyword list" in COVER_LETTER_SYSTEM
     assert "biography" in COVER_LETTER_SYSTEM
     assert "1 to 10" in CRITIQUE_SYSTEM
+    assert "10 is the highest" in CRITIQUE_SYSTEM
+    assert "one point" in CRITIQUE_SYSTEM
+    assert "exceptional fit" in CRITIQUE_SYSTEM
     assert "unsupported" in CRITIQUE_SYSTEM
     assert "do not fail" in CRITIQUE_SYSTEM.lower()
     assert "optimization paper" in CRITIQUE_SYSTEM

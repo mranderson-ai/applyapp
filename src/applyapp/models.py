@@ -150,7 +150,7 @@ class Critique(BaseModel):
 
     score: int = Field(
         default=5,
-        description="Integer from 1 to 10. 10 is ready to submit. Length and tone lower it and do not fail the document.",
+        description="Integer from 1 to 10. 10 is the highest and means an exceptional fit for this posting. Formatting can lower it by one point and does not fail the document.",
     )
     resume_failures: list[str] = Field(
         default_factory=list,
@@ -162,7 +162,7 @@ class Critique(BaseModel):
     )
     practice_notes: list[str] = Field(
         default_factory=list,
-        description="Best-practice issues that lowered the score: length, tone, structure, voice. Not accuracy failures.",
+        description="Formatting or craft notes. Together they account for at most one point. Accuracy failures stay in the failure lists.",
     )
     resume_pass: bool = True
     cover_letter_pass: bool = True

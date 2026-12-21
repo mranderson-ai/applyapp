@@ -17,6 +17,18 @@ def test_length_docks_the_score_and_does_not_fail():
     assert settled["practice_notes"]
 
 
+def test_formatting_fixes_together_cost_one_point():
+    settled = settle_critique(
+        {"score": 10, "resume_failures": [], "cover_failures": []},
+        cut_notes=["Partner Success Manager — Apr 2025 – Present: dropped 1 extra bullets to keep 5."],
+        title_note='Added the posting title "Editor" to the cover letter.',
+        style_notes=['Name the posting title exactly as "Editor". Do not add seniority.'],
+    )
+    assert settled["resume_pass"] is True
+    assert settled["cover_letter_pass"] is True
+    assert settled["score"] == 9
+
+
 def test_a_missing_title_is_inserted_as_a_score_note():
     settled = settle_critique(
         {"score": 8, "resume_failures": [], "cover_failures": []},

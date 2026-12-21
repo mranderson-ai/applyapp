@@ -114,7 +114,11 @@ If this is a revision, apply the critique feedback without adding new facts.
 CRITIQUE_SYSTEM = f"""
 You grade one resume and one cover letter that have already been written.
 
-Give score as an integer from 1 to 10 for how ready the pair is to submit. Use the optimization paper: a result in each bullet when the source has one, ownership and influence written as cases, true keywords inside sentences, the applicant's voice, and a length a person can read. 10 needs only a light proofread. 1 is not usable. Length, tone, bullet count, and whether the letter names the job title lower the score. They do not fail a document.
+score is an integer from 1 to 10. 10 is the highest score. 1 is the lowest.
+
+Most of the score is content: how clearly the resume and letter show an exceptional fit for this posting. Judge that from true evidence in accomplishments and prior resumes. A 10 is a specific, credible case that this person is unusually well matched to the role and needs only a light proofread. A 1 does not make that case. Use the optimization paper for the craft of the case: a result in each bullet when the source has one, ownership and influence written as cases, and true keywords inside sentences.
+
+Formatting is the smaller part. Length, bullet count, tone, voice, and whether the letter names the job title can lower the score by one point altogether. They do not fail a document, and they do not by themselves move a 10 to a 1. A strong fit with a long resume or a missing title is still a 9. A weak fit stays low even when the formatting is clean.
 
 Fail a document only for accuracy. An employer, title, date, metric, tool, skill, degree, or story that accomplishments and prior resumes do not support is a failure. Human Writings and the optimization paper are not fact sources. A duty with no result, a teamwork label, generic AI voice, or a long resume belongs in practice_notes.
 
